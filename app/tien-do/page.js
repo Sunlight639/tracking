@@ -4,22 +4,22 @@ import '../cai-dat/cd.css';
 import '../up-thong-tin/up.css';
 import { api } from '../../lib/api';
 import { FILES, parseMonthly, sendTable } from '../../lib/monthly';
+import { ChiPhiView, SuatView, ThuongView, SaoLuuView } from '../../components/TienDoViews';
 
 const qty = n => Number(n || 0).toLocaleString('en-US');
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 const mLabel = m => m.split('-').reverse().join('/');
+const TABS = [['dl', 'Dữ liệu tháng'], ['cp', 'Chi phí và ngân sách'], ['suat', 'Suất phân bổ'], ['th', 'Thưởng NPP']];
 function stLabel(v) {
   if (!v) return ['Chưa up', 'var(--lav)'];
   const [a, b] = v.split('|');
   return a === 'xong' ? ['Đã up ' + qty(b) + ' dòng (đã gộp)', 'var(--mint)'] : ['Đang dở, hãy up lại', 'var(--butter)'];
 }
 
-export default function Page() {
-  const [thang, setThang] = useState(thisMonth());
+function DataTab({ thang }) {
   const [st, setSt] = useState(null);
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
-
   const load = () => api('dulieu.status', { thang }).then(setSt).catch(e => setMsg(e.message));
   useEffect(() => { setSt(null); load(); }, [thang]);
 
@@ -29,7 +29,6 @@ export default function Page() {
     catch (e) { setMsg('Lỗi khi tính: ' + e.message); }
     setBusy(''); load();
   }
-
   async function upload(f, e) {
     const file = e.target.files[0]; e.target.value = '';
     if (!file) return;
@@ -37,14 +36,12 @@ export default function Page() {
     try {
       setBusy('Đang đọc và gộp ' + f.label + '…');
       const tables = await parseMonthly(f.id, file, thang);
-      for (const [name, rows] of Object.entries(tables)) {
+      for (const [name, rows] of Object.entries(tables))
         await sendTable(thang, name, rows, (d, t) => setBusy('Đang gửi ' + f.label + ': ' + qty(d) + ' / ' + qty(t) + ' dòng'));
-      }
       setMsg(f.label + ' đã lưu.');
       await runCalc();
     } catch (err) { setMsg('Lỗi ' + f.label + ': ' + err.message); setBusy(''); load(); }
   }
-
   async function clearMonth() {
     if (!confirm('Xóa TOÀN BỘ dữ liệu và kết quả tính của tháng ' + mLabel(thang) + '?')) return;
     setBusy('Đang xóa…');
@@ -54,21 +51,13 @@ export default function Page() {
   }
 
   return <>
-    <div className="hero" style={{ background: 'var(--mint)' }}>
-      <h1>Theo dõi tiến độ</h1>
-      <p>Chọn tháng, up dữ liệu hệ thống. Sau mỗi lần lưu, chi phí và thưởng được tính tự động.</p>
-    </div>
-
-    <div className="row" style={{ alignItems: 'center', marginBottom: 18 }}>
-      <label className="field">Tháng <input type="month" value={thang} onChange={e => setThang(e.target.value)} /></label>
+    <div className="row" style={{ alignItems: 'center', marginBottom: 14 }}>
       <button className="btn" disabled={!!busy} onClick={runCalc}>Tính lại</button>
       <button className="btn ghost" disabled={!!busy} onClick={clearMonth}>Xóa dữ liệu tháng này</button>
       {st?.tinh_luc && <span className="small">Tính lần cuối: {new Date(st.tinh_luc).toLocaleString('vi-VN')}</span>}
     </div>
-
     {busy && <div className="msg" style={{ background: 'var(--sky)' }}>{busy}</div>}
     {msg && !busy && <div className="msg">{msg}</div>}
-
     <div className="grid">
       {FILES.map(f => {
         const [label, color] = stLabel(st?.[f.key]);
@@ -77,24 +66,42 @@ export default function Page() {
           <div className="up-body">
             <span className="small">{st ? label : 'Đang tải…'}</span>
             <label className="drop" style={{ opacity: busy ? 0.5 : 1 }}>
-              <input type="file" accept=".xlsx,.xls,.csv" disabled={!!busy} onChange={e => upload(f, e)} />
-              Chọn file {f.label}
+              <input type="file" accept=".xlsx,.xls,.csv" disabled={!!busy} onChange={e => upload(f, e)} />Chọn file {f.label}
             </label>
           </div>
         </section>;
       })}
     </div>
-
-    <section className="panel" style={{ marginBottom: 18 }}>
-      <h2>Cảnh báo tính toán ({st?.warn?.length || 0})</h2>
-      {!st?.warn?.length ? <p className="small">Không có cảnh báo.</p> :
-        <ul className="errs" style={{ maxHeight: 260 }}>{st.warn.map(w => <li key={w}>{w}</li>)}</ul>}
-      <p className="small">File lớn (2.2, 5.1 hơn 100.000 dòng) nên lưu thành CSV UTF-8 để đọc nhanh hơn. File Excel hơn 40MB sẽ bị từ chối.</p>
-    </section>
-
-    <div className="grid">
-      {['Chi phí và ngân sách', 'Suất phân bổ', 'Thưởng NPP'].map(t =>
-        <div key={t} className="box"><h3>{t}</h3><p className="small">Bảng hiển thị sẽ có ở phần 2.</p></div>)}
+    <div className="cd-grid">
+      <section className="panel">
+        <h2>Cảnh báo tính toán ({st?.warn?.length || 0})</h2>
+        {!st?.warn?.length ? <p className="small">Không có cảnh báo.</p> :
+          <ul className="errs" style={{ maxHeight: 260 }}>{st.warn.map(w => <li key={w}>{w}</li>)}</ul>}
+        <p className="small">File 2.2, 5.1 lớn nên lưu CSV UTF-8 để đọc nhanh. File Excel hơn 40MB sẽ bị từ chối.</p>
+      </section>
+      <SaoLuuView />
     </div>
+  </>;
+}
+
+export default function Page() {
+  const [thang, setThang] = useState(thisMonth());
+  const [tab, setTab] = useState('dl');
+  return <>
+    <div className="hero" style={{ background: 'var(--mint)' }}>
+      <h1>Theo dõi tiến độ</h1>
+      <p>Chọn tháng, up dữ liệu hệ thống và xem chi phí, suất, thưởng NPP.</p>
+    </div>
+    <div className="row" style={{ alignItems: 'center', marginBottom: 18 }}>
+      <label className="field">Tháng <input type="month" value={thang} onChange={e => setThang(e.target.value)} /></label>
+      <div className="row" style={{ background: '#fff', border: '1px solid var(--line)', borderRadius: 12, padding: 4 }}>
+        {TABS.map(([k, l]) => <button key={k} className={'btn' + (tab === k ? '' : ' ghost')}
+          style={tab === k ? {} : { background: 'transparent' }} onClick={() => setTab(k)}>{l}</button>)}
+      </div>
+    </div>
+    {tab === 'dl' && <DataTab thang={thang} />}
+    {tab === 'cp' && <ChiPhiView thang={thang} />}
+    {tab === 'suat' && <SuatView thang={thang} />}
+    {tab === 'th' && <ThuongView thang={thang} />}
   </>;
 }
