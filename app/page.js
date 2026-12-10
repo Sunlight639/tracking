@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import './cai-dat/cd.css';
 import { api } from '../lib/api';
 
@@ -25,9 +26,16 @@ const pctOf = t => t.ngan_sach > 0 ? (t.chi_phi_tay + t.chi_phi_ht) / t.ngan_sac
 const barColor = p => p >= 1 ? '#F2A7B5' : p >= 0.8 ? '#F5D77A' : '#9ED9BF';
 const EMPTY = { id: '', so_tb: '', ten: '', noi_dung: '', hinh_thuc: '', tu_ngay: '', den_ngay: '', goc_id: '', maStr: '', mode: 'vnd', chuan: '', cells: {}, gts: {} };
 
+function Bar({ p }) {
+  if (p == null) return null;
+  return <><div style={{ background: 'var(--line)', borderRadius: 99, height: 8 }}>
+    <div style={{ width: Math.min(p, 1) * 100 + '%', background: barColor(p), height: 8, borderRadius: 99 }} /></div>
+    <span className="small">{Math.round(p * 100)}%</span></>;
+}
+
 function Modal({ title, onClose, children }) {
   return <div style={{ position: 'fixed', inset: 0, background: '#2E2A4733', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', padding: '40px 16px', overflow: 'auto', zIndex: 20 }}>
-    <div className="panel" style={{ width: '100%', maxWidth: 980 }}>
+    <div className="panel" style={{ width: '100%', maxWidth: 1040 }}>
       <div className="row" style={{ justifyContent: 'space-between' }}><h2>{title}</h2><button className="btn ghost" onClick={onClose}>Đóng</button></div>
       {children}
     </div>
@@ -105,6 +113,24 @@ function TBForm({ init, goc, miens, onDone, onClose }) {
   </>;
 }
 
+function MonthSummary({ tb }) {
+  const [rows, setRows] = useState(null);
+  useEffect(() => { api('chiphi.thang', { tb_id: tb.id }).then(setRows).catch(() => setRows([])); }, []);
+  if (!rows) return <p className="small">Đang tải bảng tổng hợp…</p>;
+  if (!rows.length) return null;
+  const T = k => rows.reduce((s, r) => s + r[k], 0);
+  return <div className="rule">
+    <h3>Tổng hợp theo tháng (theo dữ liệu đã lưu)</h3>
+    <div style={{ overflowX: 'auto' }}><table>
+      <thead><tr><th>Tháng</th><th>Ngân sách</th><th>Chi phí hệ thống</th><th>Tạm tính</th><th>Chốt</th><th>Bổ sung</th><th>Tổng chi phí</th><th>%</th></tr></thead>
+      <tbody>{rows.map(r => <tr key={r.thang}><td>{mLabel(r.thang)}</td><td>{money(r.ns)}</td><td>{money(r.ht)}</td><td>{money(r.tam)}</td>
+        <td>{money(r.chot)}</td><td>{money(r.bs)}</td><td><b>{money(r.tong)}</b></td><td style={{ minWidth: 100 }}><Bar p={r.ns > 0 ? r.tong / r.ns : null} /></td></tr>)}
+        <tr><td><b>Tổng</b></td><td><b>{money(T('ns'))}</b></td><td><b>{money(T('ht'))}</b></td><td><b>{money(T('tam'))}</b></td>
+          <td><b>{money(T('chot'))}</b></td><td><b>{money(T('bs'))}</b></td><td><b>{money(T('tong'))}</b></td><td><Bar p={T('ns') > 0 ? T('tong') / T('ns') : null} /></td></tr>
+      </tbody></table></div>
+  </div>;
+}
+
 function CostForm({ tb, miens, onDone }) {
   const [items, setItems] = useState(null);
   const [msg, setMsg] = useState('');
@@ -116,13 +142,14 @@ function CostForm({ tb, miens, onDone }) {
     try { await api('chiphi.save', { tb_id: tb.id, items }); onDone(); } catch (e) { setMsg('Lỗi: ' + e.message); }
   }
   if (!items) return <p className="small">Đang tải…</p>;
-  const total = l => items.filter(c => c.loai === l).reduce((s, c) => s + (Number(c.so_tien) || 0), 0);
   return <>
     {msg && <div className="msg">{msg}</div>}
+    <MonthSummary tb={tb} />
     <p className="small">Khoản "Chốt" thay thế các khoản "Tạm tính" cùng mã CT và tháng. "Bổ sung" luôn được cộng thêm.</p>
     <div style={{ overflowX: 'auto' }}><table>
       <thead><tr><th>Mã CT</th><th>Loại</th><th>Miền</th><th>Từ ngày</th><th>Đến ngày</th><th>Tính vào tháng</th><th>Số tiền</th><th>Ghi chú</th><th /></tr></thead>
-      <tbody>{items.map((c, i) => <tr key={i}>
+      <tbody>{items.length === 0 && <tr><td colSpan={9} className="small">Chưa có khoản nào. Bấm “Thêm khoản”.</td></tr>}
+        {items.map((c, i) => <tr key={i}>
         <td><select value={c.ma_ct} onChange={e => upd(i, 'ma_ct', e.target.value)}><option value="">Không</option>{tb.ma_ct.map(m => <option key={m}>{m}</option>)}</select></td>
         <td><select value={c.loai} onChange={e => upd(i, 'loai', e.target.value)}>{LOAI_CP.map(l => <option key={l[0]} value={l[0]}>{l[1]}</option>)}</select></td>
         <td><select value={c.mien} onChange={e => upd(i, 'mien', e.target.value)}><option value="">Không</option>{miens.map(m => <option key={m}>{m}</option>)}</select></td>
@@ -133,21 +160,22 @@ function CostForm({ tb, miens, onDone }) {
         <td><input type="text" value={c.ghi_chu} onChange={e => upd(i, 'ghi_chu', e.target.value)} /></td>
         <td><button className="link" onClick={() => setItems(items.filter((_, j) => j !== i))}>Xóa</button></td>
       </tr>)}</tbody></table></div>
-    <p className="small">Tạm tính {money(total('tam'))}, chốt {money(total('chot'))}, bổ sung {money(total('bs'))} VNĐ.</p>
-    <div className="row"><button className="btn ghost" onClick={add}>Thêm khoản</button><button className="btn" onClick={save}>Lưu chi phí</button></div>
+    <div className="row" style={{ marginTop: 12 }}><button className="btn ghost" onClick={add}>Thêm khoản</button><button className="btn" onClick={save}>Lưu chi phí</button></div>
   </>;
 }
 
 export default function Home() {
   const [list, setList] = useState([]);
   const [miens, setMiens] = useState([]);
+  const [pdfs, setPdfs] = useState({});
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
   const [st, setSt] = useState('');
   const [showHidden, setShowHidden] = useState(false);
   const [modal, setModal] = useState(null);
 
-  const load = () => Promise.all([api('thongbao.list'), api('npp.mien')]).then(([a, b]) => { setList(a); setMiens(b); }).catch(e => setErr(e.message));
+  const load = () => Promise.all([api('thongbao.list'), api('npp.mien'), api('pdf.counts')])
+    .then(([a, b, c]) => { setList(a); setMiens(b); setPdfs(c); }).catch(e => setErr(e.message));
   useEffect(() => { load(); }, []);
   const done = () => { setModal(null); load(); };
 
@@ -169,7 +197,7 @@ export default function Home() {
   const late = active.filter(t => t.den_ngay < today() && !t.da_chot && t.co_tay);
 
   const Row = ({ t, child, g }) => {
-    const p = pctOf(t), [sName, sColor] = status(t), cost = t.chi_phi_tay + t.chi_phi_ht;
+    const [sName, sColor] = status(t), cost = t.chi_phi_tay + t.chi_phi_ht;
     return <tr style={{ opacity: t.an ? 0.5 : 1 }}>
       <td style={{ paddingLeft: child ? 34 : 12 }}>{child ? '↳ ' : ''}{t.so_tb}</td>
       <td><b>{t.ten}</b><div className="small">{(t.noi_dung || '').slice(0, 70)}</div></td>
@@ -178,10 +206,11 @@ export default function Home() {
       <td>{t.ma_ct.map(m => <span key={m} className="tag" style={{ background: t.chua_cai.includes(m) ? 'var(--butter)' : 'var(--lav)', marginRight: 4 }}>{m}</span>)}</td>
       <td>{child ? (t.ns_rieng >= 0 ? '+' : '') + money(t.ns_rieng) : money(t.ngan_sach)}</td>
       <td>{child ? '' : money(cost)}</td>
-      <td style={{ minWidth: 110 }}>{!child && p != null && <><div style={{ background: 'var(--line)', borderRadius: 99, height: 8 }}>
-        <div style={{ width: Math.min(p, 1) * 100 + '%', background: barColor(p), height: 8, borderRadius: 99 }} /></div><span className="small">{Math.round(p * 100)}%</span></>}</td>
+      <td style={{ minWidth: 110 }}>{!child && <Bar p={pctOf(t)} />}</td>
+      <td><Link href={'/tai-lieu#' + t.id} className="tag" style={{ textDecoration: 'none', color: 'var(--ink)', background: pdfs[t.id] ? 'var(--rose)' : 'var(--lav)' }}>{pdfs[t.id] || 0}</Link></td>
       <td style={{ whiteSpace: 'nowrap' }}>
         <button className="link" onClick={() => openEdit(t, g)}>Sửa</button>
+        <Link className="link" href={'/tai-lieu#' + t.id}>PDF</Link>
         {!child && <><button className="link" onClick={() => openEdit(null, t)}>Điều chỉnh</button>
           <button className="link" onClick={() => setModal({ kind: 'cp', tb: t })}>Chi phí</button>
           <button className="link" onClick={() => hide(t)}>{t.an ? 'Khôi phục' : 'Ẩn'}</button></>}
@@ -203,16 +232,16 @@ export default function Home() {
       <label className="small"><input type="checkbox" checked={showHidden} onChange={e => setShowHidden(e.target.checked)} /> Hiện chương trình đã ẩn</label>
     </div>
     <div style={{ overflowX: 'auto' }}><table>
-      <thead><tr><th>Số TB</th><th>Chương trình</th><th>Hình thức</th><th>Thời gian</th><th>Mã CT</th><th>Ngân sách</th><th>Chi phí</th><th>Tiến độ</th><th /></tr></thead>
+      <thead><tr><th>Số TB</th><th>Chương trình</th><th>Hình thức</th><th>Thời gian</th><th>Mã CT</th><th>Ngân sách</th><th>Chi phí</th><th>Tiến độ</th><th>PDF</th><th /></tr></thead>
       <tbody>
-        {shown.length === 0 && <tr><td colSpan={9} className="small">Chưa có thông báo nào. Bấm “Thêm thông báo” để bắt đầu.</td></tr>}
+        {shown.length === 0 && <tr><td colSpan={10} className="small">Chưa có thông báo nào. Bấm “Thêm thông báo” để bắt đầu.</td></tr>}
         {shown.map(t => [<Row key={t.id} t={t} />,
           ...list.filter(c => c.goc_id === t.id).map(c => <Row key={c.id} t={c} child g={t} />)])}
       </tbody></table></div>
 
     {modal?.kind === 'tb' && <Modal title={modal.init.id ? 'Sửa thông báo' : modal.goc ? 'Thông báo điều chỉnh' : 'Thêm thông báo'} onClose={() => setModal(null)}>
       <TBForm init={modal.init} goc={modal.goc} miens={miens} onDone={done} onClose={() => setModal(null)} /></Modal>}
-    {modal?.kind === 'cp' && <Modal title={'Chi phí nhập tay: ' + modal.tb.so_tb} onClose={() => setModal(null)}>
+    {modal?.kind === 'cp' && <Modal title={'Chi phí: ' + modal.tb.so_tb + ' ' + modal.tb.ten} onClose={() => setModal(null)}>
       <CostForm tb={modal.tb} miens={miens} onDone={done} /></Modal>}
   </>;
 }
