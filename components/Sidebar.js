@@ -1,0 +1,28 @@
+'use client';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import ExportBrief from './ExportBrief';
+
+export const PAGES = [
+  { href: '/', label: 'Danh sách chương trình', color: 'var(--sky)' },
+  { href: '/tien-do', label: 'Theo dõi tiến độ', color: 'var(--mint)' },
+  { href: '/cai-dat', label: 'Cài đặt chương trình', color: 'var(--peach)' },
+  { href: '/up-thong-tin', label: 'Up thông tin', color: 'var(--butter)' },
+];
+
+export default function Sidebar() {
+  const path = usePathname();
+  return (
+    <aside className="side">
+      <div className="brand">Khuyến mãi<small>Quản lý và theo dõi CTKM</small></div>
+      <nav className="nav">
+        {PAGES.map(p => (
+          <Link key={p.href} href={p.href} className={path === p.href ? 'on' : ''}>
+            <span className="dot" style={{ background: p.color }} />{p.label}
+          </Link>
+        ))}
+      </nav>
+      <ExportBrief />
+    </aside>
+  );
+}
