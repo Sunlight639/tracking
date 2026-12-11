@@ -3,20 +3,20 @@ import { useEffect, useState } from 'react';
 import './cd.css';
 import { api } from '../../lib/api';
 
-const LOAI = ['CTKM', 'Ontop', 'CTTL', 'CTTB', 'CT khác'];
+const LOAI = ['CTKM', 'Ontop', 'CT nền', 'CTTL', 'CTTB', 'CT khác'];
 const OPS = ['>', '>=', '=', '<=', '<'];
 const DV_MUA = [['thung', 'thùng'], ['le', 'lẻ (hộp/túi/cây)'], ['loc', 'lốc'], ['vnd', 'VNĐ']];
 const DV_TANG = [['thung', 'thùng'], ['le', 'lẻ'], ['loc', 'lốc'], ['vnd', 'VNĐ'], ['pt', '%']];
+const DV_TANG_NEN = [['le', 'lẻ (gói/hộp/túi)'], ['thung', 'thùng'], ['loc', 'lốc']];
 const DVN = { thung: 'thùng', le: 'lẻ', loc: 'lốc', vnd: 'VNĐ', pt: '%' };
 const money = n => Number(n || 0).toLocaleString('de-DE');
 const isTL = l => l === 'CTTL' || l === 'CTTB';
 const EMPTY = { ma_ct: '', ten_viet_tat: '', phan_loai: '', cach_tinh: '', quy_dinh: {} };
 
 function defaults(loai) {
-  return isTL(loai)
-    ? { ds_op: '>=', ds_so: '', ds_dv: 'vnd', sp: [], thuong_kieu: 'tien', thuong_so: '',
-        quy: { bat: false, tb3: true, muc: [{ nguong: '', kieu: 'tien', so: '' }] } }
-    : { mua_op: '>=', mua_so: '', mua_dv: 'thung', tang_so: '', tang_dv: 'thung', sp: [], ten_loai: '' };
+  if (isTL(loai)) return { ds_op: '>=', ds_so: '', ds_dv: 'vnd', sp: [], thuong_kieu: 'tien', thuong_so: '',
+    quy: { bat: false, tb3: true, muc: [{ nguong: '', kieu: 'tien', so: '' }] } };
+  return { mua_op: '>=', mua_so: '', mua_dv: 'thung', tang_so: '', tang_dv: loai === 'CT nền' ? 'le' : 'thung', sp: [], ten_loai: '' };
 }
 const reward = (k, s) => k === 'pt' ? s + '% doanh số' : money(s) + ' VNĐ';
 
@@ -29,7 +29,8 @@ function summary(c) {
     if (q.quy && q.quy.bat) s += '. Có thưởng quý ' + q.quy.muc.length + ' mức';
     return s;
   }
-  return 'Mua ' + q.mua_op + ' ' + money(q.mua_so) + ' ' + DVN[q.mua_dv] + ' tặng ' + money(q.tang_so) + ' ' + DVN[q.tang_dv] + ', ' + sp;
+  const s = 'Mua ' + q.mua_op + ' ' + money(q.mua_so) + ' ' + DVN[q.mua_dv] + ' tặng ' + money(q.tang_so) + ' ' + DVN[q.tang_dv] + ', ' + sp;
+  return c.phan_loai === 'CT nền' ? s + '. Tính theo dòng "Hàng KM" của file 5.1' : s;
 }
 
 function Sel({ value, onChange, opts }) {
@@ -83,7 +84,8 @@ export default function Page() {
     if (!f.ma_ct.trim() || !f.phan_loai || !f.cach_tinh) return setMsg('Cần nhập mã CT, chọn phân loại và cách tính.');
     try {
       await api('caidat.save', { ...f, ma_ct: f.ma_ct.trim(), isNew: !editing });
-      setMsg('Đã lưu cài đặt ' + f.ma_ct + '.'); startNew(); load();
+      setMsg('Đã lưu cài đặt ' + f.ma_ct + '.' + (f.phan_loai === 'CT nền' ? ' Nếu file 5.1 đã up trước đó, hãy up lại để tính theo dòng "Hàng KM".' : ''));
+      startNew(); load();
     } catch (e) { setMsg('Lỗi: ' + e.message); }
   }
   async function del(c) {
@@ -92,6 +94,7 @@ export default function Page() {
   }
 
   const q = f.quy_dinh;
+  const nen = f.phan_loai === 'CT nền';
   const shown = list.filter(c => (c.ma_ct + ' ' + c.ten_viet_tat + ' ' + c.phan_loai).toLowerCase().includes(search.toLowerCase()));
 
   return (
@@ -119,11 +122,14 @@ export default function Page() {
           </div>
 
           {f.phan_loai && f.cach_tinh && !isTL(f.phan_loai) && <div className="rule">
-            <h3>Quy định khuyến mãi</h3>
+            <h3>{nen ? 'Quy định chương trình nền' : 'Quy định khuyến mãi'}</h3>
+            {nen && <p className="small">File 5.1: chỉ lấy dòng có cột AE là "Hàng KM"; số lượng tặng lấy cột AI (đơn vị nhỏ nhất); mã CT lấy cột N. Chi phí = số lượng x giá lẻ. Mỗi đơn gốc có hàng KM tính 1 suất.</p>}
             {f.phan_loai === 'CT khác' && <label className="f"><span>Tên loại</span><input type="text" value={q.ten_loai} onChange={e => setQ('ten_loai', e.target.value)} /></label>}
             <div className="line">Mua <Sel value={q.mua_op} onChange={v => setQ('mua_op', v)} opts={OPS} />
               <input type="number" value={q.mua_so} onChange={e => setQ('mua_so', e.target.value)} /><Sel value={q.mua_dv} onChange={v => setQ('mua_dv', v)} opts={DV_MUA} /></div>
-            <div className="line">Tặng <input type="number" value={q.tang_so} onChange={e => setQ('tang_so', e.target.value)} /><Sel value={q.tang_dv} onChange={v => setQ('tang_dv', v)} opts={DV_TANG} /></div>
+            <div className="line">Tặng <input type="number" value={q.tang_so} onChange={e => setQ('tang_so', e.target.value)} />
+              <Sel value={q.tang_dv} onChange={v => setQ('tang_dv', v)} opts={nen ? DV_TANG_NEN : DV_TANG} /></div>
+            <p className="small" style={{ margin: '0 0 8px' }}>Sản phẩm áp dụng{nen ? ' (sản phẩm được tặng / tính giá)' : ''}:</p>
             <SpPicker all={cat} value={q.sp || []} onChange={v => setQ('sp', v)} />
           </div>}
 
