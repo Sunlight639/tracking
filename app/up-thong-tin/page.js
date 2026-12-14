@@ -70,13 +70,13 @@ export default function Page() {
   const [err, setErr] = useState('');
 
   const load = () => api('upload.summary', { thang }).then(setSum).catch(e => setErr(e.message));
-  useEffect(() => { load(); }, [thang]);
+  useEffect(() => { setSum(null); load(); }, [thang]);
 
   async function saveNpp(rows) {
-    if (replace && !confirm('Thay thế TOÀN BỘ danh sách NPP bằng file này?')) return 'Đã hủy, chưa lưu gì.';
-    const r = await api('npp.save', { rows, replace });
+    if (replace && !confirm('Thay thế TOÀN BỘ danh sách NPP của tháng ' + monthLabel(thang) + ' bằng file này?')) return 'Đã hủy, chưa lưu gì.';
+    const r = await api('npp.save', { thang, rows, replace });
     load();
-    return 'Đã lưu. Hiện có ' + fmt(r.total) + ' NPP.';
+    return 'Đã lưu. Tháng ' + monthLabel(thang) + ' có ' + fmt(r.total) + ' NPP.';
   }
   async function saveSp(rows) {
     let r = await api('sanpham.save', { thang, rows });
@@ -88,22 +88,29 @@ export default function Page() {
     return 'Đã lưu ' + fmt(r.saved) + ' sản phẩm cho tháng ' + monthLabel(thang) + '.';
   }
 
+  const nppCount = !sum ? '…'
+    : 'Tháng ' + monthLabel(thang) + ' có ' + fmt(sum.npp) + ' NPP' +
+      (sum.npp_from && sum.npp_from !== thang ? ' (lấy từ tháng ' + monthLabel(sum.npp_from) + ', chưa up riêng)' : '');
+
   return (
     <>
       <div className="hero" style={{ background: 'var(--butter)' }}>
         <h1>Up thông tin</h1>
-        <p>Danh sách NPP và giá sản phẩm theo tháng. Tên cột không phân biệt hoa thường hay dấu.</p>
+        <p>Danh sách NPP và giá sản phẩm, lưu riêng theo từng tháng. Tên cột không phân biệt hoa thường hay dấu.</p>
       </div>
       {err && <div className="msg" style={{ marginBottom: 16 }}>Chưa kết nối được dữ liệu: {err}</div>}
+      <div className="row" style={{ marginBottom: 16, alignItems: 'center' }}>
+        <label className="field">Tháng áp dụng <input type="month" value={thang} onChange={e => e.target.value && setThang(e.target.value)} /></label>
+        <span className="small">Chọn tháng trước khi up. Tháng chưa up danh sách NPP sẽ dùng danh sách của tháng gần nhất trước đó.</span>
+      </div>
       <div className="up-wrap">
         <UploadCard title="Danh sách NPP" color="var(--sky)" spec={NPP_SPEC}
-          count={sum ? 'Đang có ' + fmt(sum.npp) + ' NPP' : '…'}
-          extra={<label className="field"><input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} />Thay thế toàn bộ danh sách</label>}
+          count={nppCount}
+          extra={<label className="field"><input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} />Thay thế toàn bộ danh sách của tháng này</label>}
           onSave={saveNpp}
-          onExport={async () => exportXlsx('danh-sach-npp.xlsx', NPP_SPEC, await api('npp.list'))} />
+          onExport={async () => exportXlsx('danh-sach-npp-' + thang + '.xlsx', NPP_SPEC, await api('npp.list', { thang }))} />
         <UploadCard title="Sản phẩm và giá thùng" color="var(--peach)" spec={SP_SPEC}
           count={sum ? 'Tháng ' + monthLabel(thang) + ' có ' + fmt(sum.sp) + ' sản phẩm' : '…'}
-          extra={<label className="field">Tháng áp dụng <input type="month" value={thang} onChange={e => setThang(e.target.value)} /></label>}
           onSave={saveSp}
           onExport={async () => exportXlsx('san-pham-' + thang + '.xlsx', SP_SPEC, await api('sanpham.list', { thang }))} />
       </div>
