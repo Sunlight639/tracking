@@ -5,11 +5,12 @@ import '../up-thong-tin/up.css';
 import { api } from '../../lib/api';
 import { FILES, parseMonthly, sendTable } from '../../lib/monthly';
 import { ChiPhiView, SuatView, ThuongView, SaoLuuView } from '../../components/TienDoViews';
+import SuatCTView from '../../components/SuatCTView';
 
 const qty = n => Number(n || 0).toLocaleString('en-US');
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 const mLabel = m => m.split('-').reverse().join('/');
-const TABS = [['dl', 'Dữ liệu tháng'], ['cp', 'Chi phí và ngân sách'], ['suat', 'Suất phân bổ'], ['th', 'Thưởng NPP']];
+const TABS = [['dl', 'Dữ liệu tháng'], ['cp', 'Chi phí và ngân sách'], ['suatct', 'Theo dõi suất CT'], ['suat', 'Suất theo mã CT'], ['th', 'Thưởng NPP']];
 function stLabel(v) {
   if (!v) return ['Chưa up', 'var(--lav)'];
   const [a, b] = v.split('|');
@@ -101,6 +102,7 @@ export default function Page() {
     </div>
     {tab === 'dl' && <DataTab thang={thang} />}
     {tab === 'cp' && <ChiPhiView thang={thang} />}
+    {tab === 'suatct' && <SuatCTView thang={thang} />}
     {tab === 'suat' && <SuatView thang={thang} />}
     {tab === 'th' && <ThuongView thang={thang} />}
   </>;
