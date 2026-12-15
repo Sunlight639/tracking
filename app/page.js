@@ -5,243 +5,156 @@ import './cai-dat/cd.css';
 import { api } from '../lib/api';
 
 const money = n => Math.round(Number(n || 0)).toLocaleString('de-DE');
-const qty = n => Number(n || 0).toLocaleString('en-US');
-const today = () => new Date().toISOString().slice(0, 10);
-const mLabel = m => m.split('-').reverse().join('/');
-const dLabel = d => d ? d.split('-').reverse().join('/') : '';
-const LOAI_CP = [['tam', 'Tạm tính'], ['chot', 'Chốt'], ['bs', 'Bổ sung']];
-function months(a, b) {
-  if (!a || !b || a > b) return [];
-  const out = []; let [y, m] = a.split('-').map(Number); const [y2, m2] = b.split('-').map(Number);
-  while (y < y2 || (y === y2 && m <= m2)) { out.push(y + '-' + String(m).padStart(2, '0')); if (++m > 12) { m = 1; y++; } }
-  return out;
-}
-function status(t) {
-  const d = today();
-  if (t.tu_ngay > d) return ['Chưa chạy', 'var(--sky)'];
-  if (t.den_ngay < d) return ['Đã kết thúc', 'var(--lav)'];
-  return ['Đang chạy', 'var(--mint)'];
-}
-const pctOf = t => t.ngan_sach > 0 ? (t.chi_phi_tay + t.chi_phi_ht) / t.ngan_sach : null;
-const barColor = p => p >= 1 ? '#F2A7B5' : p >= 0.8 ? '#F5D77A' : '#9ED9BF';
-const EMPTY = { id: '', so_tb: '', ten: '', noi_dung: '', hinh_thuc: '', tu_ngay: '', den_ngay: '', goc_id: '', maStr: '', mode: 'vnd', chuan: '', cells: {}, gts: {} };
+const compact = n => {
+  n = Number(n || 0); const a = Math.abs(n);
+  return a >= 1e9 ? (n / 1e9).toFixed(1).replace('.', ',') + ' tỷ'
+    : a >= 1e6 ? (n / 1e6).toFixed(a >= 1e8 ? 0 : 1).replace('.', ',') + ' tr'
+    : a >= 1e3 ? Math.round(n / 1e3) + ' k' : String(Math.round(n));
+};
+const mShort = m => m.slice(5) + '/' + m.slice(2, 4);
+const COLORS = { 'CT nền': '#9ED9BF', Ontop: '#F2A7B5', CTKM: '#8FB8F0', CTTL: '#F5D77A', CTTB: '#C3B5F0', 'CT khác': '#F4B98F', 'Chưa cài đặt': '#C9C6D8', 'Không mã CT': '#E0DDEC' };
+const colorOf = l => COLORS[l] || '#C9C6D8';
+const barColor = p => p >= 100 ? '#F2A7B5' : p >= 80 ? '#F5D77A' : '#9ED9BF';
+const ST = { 'Bình thường': 'var(--mint)', 'Sắp đầy': 'var(--butter)', 'Vượt định biên': 'var(--rose)' };
 
-function Bar({ p }) {
-  if (p == null) return null;
-  return <><div style={{ background: 'var(--line)', borderRadius: 99, height: 8 }}>
-    <div style={{ width: Math.min(p, 1) * 100 + '%', background: barColor(p), height: 8, borderRadius: 99 }} /></div>
-    <span className="small">{Math.round(p * 100)}%</span></>;
-}
-
-function Modal({ title, onClose, children }) {
-  return <div style={{ position: 'fixed', inset: 0, background: '#2E2A4733', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', padding: '40px 16px', overflow: 'auto', zIndex: 20 }}>
-    <div className="panel" style={{ width: '100%', maxWidth: 1040 }}>
-      <div className="row" style={{ justifyContent: 'space-between' }}><h2>{title}</h2><button className="btn ghost" onClick={onClose}>Đóng</button></div>
-      {children}
-    </div>
-  </div>;
+function Donut({ data }) {
+  const total = data.reduce((s, x) => s + x.v, 0);
+  const R = 60, C = 2 * Math.PI * R;
+  let off = 0;
+  return <svg viewBox="0 0 160 160" width="190" height="190" style={{ flexShrink: 0 }}>
+    <circle cx="80" cy="80" r={R} fill="none" stroke="#EEEAF8" strokeWidth="26" />
+    {total > 0 && data.filter(x => x.v > 0).map(x => {
+      const len = x.v / total * C;
+      const el = <circle key={x.k} cx="80" cy="80" r={R} fill="none" stroke={x.color} strokeWidth="26"
+        strokeDasharray={len + ' ' + (C - len)} strokeDashoffset={-off} transform="rotate(-90 80 80)">
+        <title>{x.k}: {money(x.v)} ({Math.round(x.v / total * 100)}%)</title></circle>;
+      off += len; return el;
+    })}
+    <text x="80" y="76" textAnchor="middle" fontSize="11" fill="#6E6A86">Tổng chi phí</text>
+    <text x="80" y="94" textAnchor="middle" fontSize="14" fontWeight="700" fill="#2E2A47">{compact(total)}</text>
+  </svg>;
 }
 
-function TBForm({ init, goc, miens, onDone, onClose }) {
-  const [f, setF] = useState(init);
-  const [msg, setMsg] = useState('');
-  const set = (k, v) => setF(p => ({ ...p, [k]: v }));
-  const codes = (goc ? goc.ma_ct : f.maStr.split(/[,\s;]+/)).map(s => s.trim()).filter(Boolean);
-  const ms = months(f.tu_ngay.slice(0, 7), f.den_ngay.slice(0, 7));
-  const cols = miens.length ? miens : ['Chưa chia miền'];
-  const val = (m, c) => f.cells[m + '|' + c] || '';
-  const vnd = (m, c) => f.mode === 'vnd' ? Number(val(m, c)) || 0 : (Number(val(m, c)) || 0) * (f.gts[m] || 0);
-
-  useEffect(() => {
-    if (f.mode !== 'suat' || !f.chuan || !ms.length) return;
-    api('ngansach.suat', { ma_ct: f.chuan, months: ms }).then(g => {
-      set('gts', g);
-      setMsg(Object.values(g).some(v => v == null) ? 'Mã CT này tặng hoặc thưởng theo %, không quy đổi được. Hãy nhập VNĐ.' : '');
-    }).catch(e => setMsg(e.message));
-  }, [f.mode, f.chuan, f.tu_ngay, f.den_ngay]);
-
-  async function save() {
-    const ngansach = [];
-    ms.forEach(m => cols.forEach(c => {
-      const v = val(m, c); if (v === '') return;
-      ngansach.push(f.mode === 'vnd'
-        ? { thang: m, mien: c, so_tien: Number(v), so_suat: '', gia_tri_suat: '', ma_ct_chuan: '' }
-        : { thang: m, mien: c, so_tien: Math.round(Number(v) * (f.gts[m] || 0)), so_suat: Number(v), gia_tri_suat: f.gts[m] || 0, ma_ct_chuan: f.chuan });
-    }));
-    const tb = { id: f.id, so_tb: f.so_tb.trim(), ten: f.ten, noi_dung: f.noi_dung, hinh_thuc: f.hinh_thuc, tu_ngay: f.tu_ngay, den_ngay: f.den_ngay, goc_id: f.goc_id };
-    try { await api('thongbao.save', { tb, ma_ct: goc ? [] : codes, ngansach }); onDone(); }
-    catch (e) { setMsg('Lỗi: ' + e.message); }
-  }
-
-  return <>
-    {msg && <div className="msg">{msg}</div>}
-    {goc && <p className="small">Điều chỉnh cho thông báo {goc.so_tb}. Ngân sách nhập ở đây được cộng vào thông báo gốc, nhập số âm để giảm.</p>}
-    <div className="f2">
-      <label className="f"><span>Số thông báo</span><input type="text" value={f.so_tb} onChange={e => set('so_tb', e.target.value)} /></label>
-      <label className="f"><span>Tên chương trình</span><input type="text" value={f.ten} onChange={e => set('ten', e.target.value)} /></label>
-      <label className="f"><span>Hình thức khuyến mãi</span><input type="text" value={f.hinh_thuc} onChange={e => set('hinh_thuc', e.target.value)} /></label>
-      {!goc && <label className="f"><span>Mã CT (cách nhau bằng dấu phẩy)</span><input type="text" value={f.maStr} onChange={e => set('maStr', e.target.value)} /></label>}
-      <label className="f"><span>Từ ngày</span><input type="date" value={f.tu_ngay} onChange={e => set('tu_ngay', e.target.value)} /></label>
-      <label className="f"><span>Đến ngày</span><input type="date" value={f.den_ngay} onChange={e => set('den_ngay', e.target.value)} /></label>
-    </div>
-    <label className="f"><span>Nội dung cơ bản</span><textarea rows={2} value={f.noi_dung} onChange={e => set('noi_dung', e.target.value)} style={{ font: 'inherit', padding: 8, border: '1px solid var(--line)', borderRadius: 10 }} /></label>
-
-    <div className="rule">
-      <h3>Ngân sách A&P</h3>
-      <div className="line">
-        <label><input type="radio" checked={f.mode === 'vnd'} onChange={() => set('mode', 'vnd')} /> Nhập VNĐ</label>
-        <label><input type="radio" checked={f.mode === 'suat'} onChange={() => set('mode', 'suat')} /> Nhập số suất</label>
-        {f.mode === 'suat' && <select value={f.chuan} onChange={e => set('chuan', e.target.value)}>
-          <option value="">Chọn mã CT chuẩn quy đổi</option>{codes.map(c => <option key={c}>{c}</option>)}</select>}
-      </div>
-      {!ms.length ? <p className="small">Chọn thời gian chạy để hiện bảng ngân sách.</p> :
-        <div style={{ overflowX: 'auto' }}><table>
-          <thead><tr><th>Tháng</th>{f.mode === 'suat' && <th>1 suất</th>}{cols.map(c => <th key={c}>{c}</th>)}<th>Tổng VNĐ</th></tr></thead>
-          <tbody>
-            {ms.map(m => <tr key={m}><td>{mLabel(m)}</td>
-              {f.mode === 'suat' && <td>{f.gts[m] == null ? '—' : money(f.gts[m])}</td>}
-              {cols.map(c => <td key={c}><input type="number" style={{ width: 120 }} value={val(m, c)}
-                onChange={e => set('cells', { ...f.cells, [m + '|' + c]: e.target.value })} /></td>)}
-              <td><b>{money(cols.reduce((s, c) => s + vnd(m, c), 0))}</b></td></tr>)}
-            <tr><td><b>Tổng</b></td>{f.mode === 'suat' && <td />}
-              {cols.map(c => <td key={c}><b>{money(ms.reduce((s, m) => s + vnd(m, c), 0))}</b>
-                {f.mode === 'suat' && <div className="small">{qty(ms.reduce((s, m) => s + (Number(val(m, c)) || 0), 0))} suất</div>}</td>)}
-              <td><b>{money(ms.reduce((s, m) => s + cols.reduce((t, c) => t + vnd(m, c), 0), 0))}</b></td></tr>
-          </tbody></table></div>}
-    </div>
-    <div className="row"><button className="btn" onClick={save}>Lưu thông báo</button><button className="btn ghost" onClick={onClose}>Hủy</button></div>
-  </>;
+function MonthBars({ months, loais }) {
+  const W = 640, H = 230, P = { l: 52, r: 12, t: 12, b: 28 };
+  const max = Math.max(1, ...months.map(m => Math.max(m.ns, m.tong)));
+  const bw = (W - P.l - P.r) / Math.max(months.length, 1);
+  const y = v => P.t + (H - P.t - P.b) * (1 - v / max);
+  return <svg viewBox={'0 0 ' + W + ' ' + H} style={{ width: '100%' }}>
+    {[0, 0.5, 1].map(f => <g key={f}>
+      <line x1={P.l} x2={W - P.r} y1={y(max * f)} y2={y(max * f)} stroke="#E4E2F0" />
+      <text x={P.l - 6} y={y(max * f) + 4} textAnchor="end" fontSize="10" fill="#6E6A86">{compact(max * f)}</text></g>)}
+    {months.map((m, i) => {
+      let acc = 0; const x = P.l + i * bw + bw * 0.2, w = bw * 0.6;
+      return <g key={m.thang}>
+        {loais.map(l => {
+          const v = m.by[l] || 0; if (!v) return null;
+          const y1 = y(acc + v), h = y(acc) - y1; acc += v;
+          return <rect key={l} x={x} y={y1} width={w} height={h} rx="2" fill={colorOf(l)}><title>{mShort(m.thang)} · {l}: {money(v)}</title></rect>;
+        })}
+        {m.ns > 0 && <line x1={x - 5} x2={x + w + 5} y1={y(m.ns)} y2={y(m.ns)} stroke="#2E2A47" strokeWidth="2" strokeDasharray="4 2">
+          <title>Ngân sách {mShort(m.thang)}: {money(m.ns)}</title></line>}
+        <text x={x + w / 2} y={H - 9} textAnchor="middle" fontSize="10" fill="#6E6A86">{mShort(m.thang)}</text>
+      </g>;
+    })}
+  </svg>;
 }
 
-function MonthSummary({ tb }) {
-  const [rows, setRows] = useState(null);
-  useEffect(() => { api('chiphi.thang', { tb_id: tb.id }).then(setRows).catch(() => setRows([])); }, []);
-  if (!rows) return <p className="small">Đang tải bảng tổng hợp…</p>;
-  if (!rows.length) return null;
-  const T = k => rows.reduce((s, r) => s + r[k], 0);
-  return <div className="rule">
-    <h3>Tổng hợp theo tháng (theo dữ liệu đã lưu)</h3>
-    <div style={{ overflowX: 'auto' }}><table>
-      <thead><tr><th>Tháng</th><th>Ngân sách</th><th>Chi phí hệ thống</th><th>Tạm tính</th><th>Chốt</th><th>Bổ sung</th><th>Tổng chi phí</th><th>%</th></tr></thead>
-      <tbody>{rows.map(r => <tr key={r.thang}><td>{mLabel(r.thang)}</td><td>{money(r.ns)}</td><td>{money(r.ht)}</td><td>{money(r.tam)}</td>
-        <td>{money(r.chot)}</td><td>{money(r.bs)}</td><td><b>{money(r.tong)}</b></td><td style={{ minWidth: 100 }}><Bar p={r.ns > 0 ? r.tong / r.ns : null} /></td></tr>)}
-        <tr><td><b>Tổng</b></td><td><b>{money(T('ns'))}</b></td><td><b>{money(T('ht'))}</b></td><td><b>{money(T('tam'))}</b></td>
-          <td><b>{money(T('chot'))}</b></td><td><b>{money(T('bs'))}</b></td><td><b>{money(T('tong'))}</b></td><td><Bar p={T('ns') > 0 ? T('tong') / T('ns') : null} /></td></tr>
-      </tbody></table></div>
-  </div>;
-}
-
-function CostForm({ tb, miens, onDone }) {
-  const [items, setItems] = useState(null);
-  const [msg, setMsg] = useState('');
-  useEffect(() => { api('chiphi.list', { tb_id: tb.id }).then(setItems).catch(e => setMsg(e.message)); }, []);
-  const upd = (i, k, v) => setItems(items.map((c, j) => j !== i ? c : { ...c, [k]: v, ...(k === 'den_ngay' && v ? { thang: v.slice(0, 7) } : {}) }));
-  const add = () => setItems([...items, { id: '', ma_ct: '', loai: 'tam', mien: '', tu_ngay: '', den_ngay: '', thang: '', so_tien: '', ghi_chu: '' }]);
-  async function save() {
-    if (items.some(c => !c.thang || c.so_tien === '')) return setMsg('Mỗi khoản cần có tháng tính và số tiền (khoản chốt được nhập 0).');
-    try { await api('chiphi.save', { tb_id: tb.id, items }); onDone(); } catch (e) { setMsg('Lỗi: ' + e.message); }
-  }
-  if (!items) return <p className="small">Đang tải…</p>;
-  return <>
-    {msg && <div className="msg">{msg}</div>}
-    <MonthSummary tb={tb} />
-    <p className="small">Khoản "Chốt" thay thế các khoản "Tạm tính" cùng mã CT và tháng. "Bổ sung" luôn được cộng thêm.</p>
-    <div style={{ overflowX: 'auto' }}><table>
-      <thead><tr><th>Mã CT</th><th>Loại</th><th>Miền</th><th>Từ ngày</th><th>Đến ngày</th><th>Tính vào tháng</th><th>Số tiền</th><th>Ghi chú</th><th /></tr></thead>
-      <tbody>{items.length === 0 && <tr><td colSpan={9} className="small">Chưa có khoản nào. Bấm “Thêm khoản”.</td></tr>}
-        {items.map((c, i) => <tr key={i}>
-        <td><select value={c.ma_ct} onChange={e => upd(i, 'ma_ct', e.target.value)}><option value="">Không</option>{tb.ma_ct.map(m => <option key={m}>{m}</option>)}</select></td>
-        <td><select value={c.loai} onChange={e => upd(i, 'loai', e.target.value)}>{LOAI_CP.map(l => <option key={l[0]} value={l[0]}>{l[1]}</option>)}</select></td>
-        <td><select value={c.mien} onChange={e => upd(i, 'mien', e.target.value)}><option value="">Không</option>{miens.map(m => <option key={m}>{m}</option>)}</select></td>
-        <td><input type="date" value={c.tu_ngay} onChange={e => upd(i, 'tu_ngay', e.target.value)} /></td>
-        <td><input type="date" value={c.den_ngay} onChange={e => upd(i, 'den_ngay', e.target.value)} /></td>
-        <td><input type="month" value={c.thang} onChange={e => upd(i, 'thang', e.target.value)} /></td>
-        <td><input type="number" style={{ width: 130 }} value={c.so_tien} onChange={e => upd(i, 'so_tien', e.target.value)} /></td>
-        <td><input type="text" value={c.ghi_chu} onChange={e => upd(i, 'ghi_chu', e.target.value)} /></td>
-        <td><button className="link" onClick={() => setItems(items.filter((_, j) => j !== i))}>Xóa</button></td>
-      </tr>)}</tbody></table></div>
-    <div className="row" style={{ marginTop: 12 }}><button className="btn ghost" onClick={add}>Thêm khoản</button><button className="btn" onClick={save}>Lưu chi phí</button></div>
-  </>;
+function Track({ pct, color }) {
+  return <div style={{ background: 'var(--line)', borderRadius: 99, height: 9 }}>
+    <div style={{ width: Math.min(pct, 100) + '%', background: color, height: 9, borderRadius: 99 }} /></div>;
 }
 
 export default function Home() {
-  const [list, setList] = useState([]);
-  const [miens, setMiens] = useState([]);
-  const [pdfs, setPdfs] = useState({});
+  const [d, setD] = useState(null);
   const [err, setErr] = useState('');
-  const [q, setQ] = useState('');
-  const [st, setSt] = useState('');
-  const [showHidden, setShowHidden] = useState(false);
-  const [modal, setModal] = useState(null);
+  useEffect(() => { api('tongquan.data').then(setD).catch(e => setErr(e.message)); }, []);
 
-  const load = () => Promise.all([api('thongbao.list'), api('npp.mien'), api('pdf.counts')])
-    .then(([a, b, c]) => { setList(a); setMiens(b); setPdfs(c); }).catch(e => setErr(e.message));
-  useEffect(() => { load(); }, []);
-  const done = () => { setModal(null); load(); };
+  const Hero = <div className="hero" style={{ background: 'var(--sky)' }}>
+    <h1>Tổng quan chương trình</h1><p>Theo dõi ngân sách, chi phí, cảnh báo và suất phân bổ. Thêm hoặc sửa thông báo ở Cài đặt chương trình.</p></div>;
+  if (!d) return <>{Hero}<p className="small">{err ? 'Chưa kết nối được dữ liệu: ' + err : 'Đang tải…'}</p></>;
 
-  async function openEdit(t, goc) {
-    if (!t) return setModal({ kind: 'tb', init: goc ? { ...EMPTY, goc_id: goc.id, tu_ngay: goc.tu_ngay, den_ngay: goc.den_ngay } : EMPTY, goc });
-    const d = await api('thongbao.get', { id: t.id });
-    const cells = {}; let mode = 'vnd', chuan = '';
-    d.ngansach.forEach(n => { if (n.so_suat !== '') { mode = 'suat'; chuan = n.ma_ct_chuan; } cells[n.thang + '|' + n.mien] = n.so_suat !== '' ? n.so_suat : n.so_tien; });
-    setModal({ kind: 'tb', goc, init: { ...EMPTY, ...d.tb, maStr: d.ma_ct.join(', '), mode, chuan, cells } });
-  }
-  async function hide(t) { await api('thongbao.hide', { id: t.id, an: !t.an }); load(); }
-
-  const goc = list.filter(t => !t.goc_id && (showHidden || !t.an)).sort((a, b) => a.tao_luc < b.tao_luc ? 1 : -1);
-  const shown = goc.filter(t => (!st || status(t)[0] === st) &&
-    (t.so_tb + ' ' + t.ten + ' ' + t.ma_ct.join(' ')).toLowerCase().includes(q.toLowerCase()));
-  const active = list.filter(t => !t.goc_id && !t.an);
-  const over = active.filter(t => pctOf(t) >= 1);
-  const near = active.filter(t => pctOf(t) >= 0.8 && pctOf(t) < 1);
-  const late = active.filter(t => t.den_ngay < today() && !t.da_chot && t.co_tay);
-
-  const Row = ({ t, child, g }) => {
-    const [sName, sColor] = status(t), cost = t.chi_phi_tay + t.chi_phi_ht;
-    return <tr style={{ opacity: t.an ? 0.5 : 1 }}>
-      <td style={{ paddingLeft: child ? 34 : 12 }}>{child ? '↳ ' : ''}{t.so_tb}</td>
-      <td><b>{t.ten}</b><div className="small">{(t.noi_dung || '').slice(0, 70)}</div></td>
-      <td>{t.hinh_thuc}</td>
-      <td>{dLabel(t.tu_ngay)} - {dLabel(t.den_ngay)}<div><span className="tag" style={{ background: sColor }}>{sName}</span></div></td>
-      <td>{t.ma_ct.map(m => <span key={m} className="tag" style={{ background: t.chua_cai.includes(m) ? 'var(--butter)' : 'var(--lav)', marginRight: 4 }}>{m}</span>)}</td>
-      <td>{child ? (t.ns_rieng >= 0 ? '+' : '') + money(t.ns_rieng) : money(t.ngan_sach)}</td>
-      <td>{child ? '' : money(cost)}</td>
-      <td style={{ minWidth: 110 }}>{!child && <Bar p={pctOf(t)} />}</td>
-      <td><Link href={'/tai-lieu#' + t.id} className="tag" style={{ textDecoration: 'none', color: 'var(--ink)', background: pdfs[t.id] ? 'var(--rose)' : 'var(--lav)' }}>{pdfs[t.id] || 0}</Link></td>
-      <td style={{ whiteSpace: 'nowrap' }}>
-        <button className="link" onClick={() => openEdit(t, g)}>Sửa</button>
-        <Link className="link" href={'/tai-lieu#' + t.id}>PDF</Link>
-        {!child && <><button className="link" onClick={() => openEdit(null, t)}>Điều chỉnh</button>
-          <button className="link" onClick={() => setModal({ kind: 'cp', tb: t })}>Chi phí</button>
-          <button className="link" onClick={() => hide(t)}>{t.an ? 'Khôi phục' : 'Ẩn'}</button></>}
-      </td></tr>;
-  };
+  const c = d.counts;
+  const pctAll = c.ns > 0 ? c.cp / c.ns * 100 : null;
+  const loais = Object.keys(d.byLoai).sort((a, b) => d.byLoai[b] - d.byLoai[a]);
+  const donut = loais.map(l => ({ k: l, v: d.byLoai[l], color: colorOf(l) }));
+  const top = d.tbs.filter(t => t.pct != null).sort((a, b) => b.pct - a.pct).slice(0, 8);
+  const late = d.tbs.filter(t => t.qua_han);
+  const maxMien = Math.max(1, ...d.mien.map(r => Math.max(r.ns, r.cp)));
+  const Kpi = ({ bg, v, label, hint }) => <div className="alert" style={{ background: bg }}><b>{v}</b>{label}{hint && <div className="small">{hint}</div>}</div>;
 
   return <>
-    <div className="hero" style={{ background: 'var(--sky)' }}><h1>Danh sách chương trình</h1><p>Thông báo, ngân sách A&P, chi phí và cảnh báo.</p></div>
-    {err && <div className="msg">Chưa kết nối được dữ liệu: {err}</div>}
+    {Hero}
     <div className="grid">
-      <div className="alert" style={{ background: 'var(--rose)' }}><b>{over.length}</b>Vượt ngân sách{over.length > 0 && <div className="small">{over.map(t => t.so_tb).join(', ')}</div>}</div>
-      <div className="alert" style={{ background: 'var(--butter)' }}><b>{near.length}</b>Sắp vượt (từ 80%){near.length > 0 && <div className="small">{near.map(t => t.so_tb).join(', ')}</div>}</div>
-      <div className="alert" style={{ background: 'var(--peach)' }}><b>{late.length}</b>Quá hạn chưa quyết toán{late.length > 0 && <div className="small">{late.map(t => t.so_tb).join(', ')}</div>}</div>
+      <Kpi bg="var(--sky)" v={compact(c.ns)} label="Tổng ngân sách" hint={c.tong + ' thông báo, ' + c.chay + ' đang chạy'} />
+      <Kpi bg="var(--mint)" v={compact(c.cp)} label="Đã chi" hint={pctAll == null ? 'Chưa có ngân sách' : Math.round(pctAll) + '% ngân sách'} />
+      <Kpi bg="var(--rose)" v={c.vuot} label="Thông báo vượt ngân sách" hint="từ 100%" />
+      <Kpi bg="var(--butter)" v={c.sap} label="Thông báo sắp vượt" hint="từ 80% đến dưới 100%" />
+      <Kpi bg="var(--peach)" v={c.qua_han} label="Quá hạn chưa quyết toán" hint={late.slice(0, 4).map(t => t.so_tb).join(', ')} />
+      <Kpi bg="var(--lav)" v={c.chua_cai} label="Mã CT chưa cài đặt" hint={c.chua_cai ? 'Cài ở Cài đặt chương trình' : 'Đã cài đủ'} />
     </div>
-    <div className="row" style={{ marginBottom: 14, alignItems: 'center' }}>
-      <button className="btn" onClick={() => openEdit(null)}>Thêm thông báo</button>
-      <input type="text" placeholder="Tìm số TB, tên, mã CT" value={q} onChange={e => setQ(e.target.value)} />
-      <select value={st} onChange={e => setSt(e.target.value)}><option value="">Mọi trạng thái</option><option>Chưa chạy</option><option>Đang chạy</option><option>Đã kết thúc</option></select>
-      <label className="small"><input type="checkbox" checked={showHidden} onChange={e => setShowHidden(e.target.checked)} /> Hiện chương trình đã ẩn</label>
-    </div>
-    <div style={{ overflowX: 'auto' }}><table>
-      <thead><tr><th>Số TB</th><th>Chương trình</th><th>Hình thức</th><th>Thời gian</th><th>Mã CT</th><th>Ngân sách</th><th>Chi phí</th><th>Tiến độ</th><th>PDF</th><th /></tr></thead>
-      <tbody>
-        {shown.length === 0 && <tr><td colSpan={10} className="small">Chưa có thông báo nào. Bấm “Thêm thông báo” để bắt đầu.</td></tr>}
-        {shown.map(t => [<Row key={t.id} t={t} />,
-          ...list.filter(c => c.goc_id === t.id).map(c => <Row key={c.id} t={c} child g={t} />)])}
-      </tbody></table></div>
 
-    {modal?.kind === 'tb' && <Modal title={modal.init.id ? 'Sửa thông báo' : modal.goc ? 'Thông báo điều chỉnh' : 'Thêm thông báo'} onClose={() => setModal(null)}>
-      <TBForm init={modal.init} goc={modal.goc} miens={miens} onDone={done} onClose={() => setModal(null)} /></Modal>}
-    {modal?.kind === 'cp' && <Modal title={'Chi phí: ' + modal.tb.so_tb + ' ' + modal.tb.ten} onClose={() => setModal(null)}>
-      <CostForm tb={modal.tb} miens={miens} onDone={done} /></Modal>}
+    <div className="cd-grid" style={{ marginBottom: 18 }}>
+      <section className="panel">
+        <h2>Chi phí theo phân loại chương trình</h2>
+        {loais.length === 0 ? <p className="small">Chưa có chi phí. Up dữ liệu tháng hoặc nhập chi phí tay.</p> :
+          <div className="row" style={{ alignItems: 'center', flexWrap: 'nowrap' }}>
+            <Donut data={donut} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              {donut.map(x => <div key={x.k} className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap', marginBottom: 6 }}>
+                <span><span className="dot" style={{ background: x.color, display: 'inline-block', marginRight: 8 }} />{x.k}
+                  {d.ctCount[x.k] ? <span className="small"> ({d.ctCount[x.k]} mã CT)</span> : null}</span>
+                <b title={money(x.v)}>{compact(x.v)}</b></div>)}
+            </div>
+          </div>}
+      </section>
+      <section className="panel">
+        <h2>Chi phí theo tháng và ngân sách</h2>
+        {d.months.length === 0 ? <p className="small">Chưa có dữ liệu theo tháng.</p> : <>
+          <MonthBars months={d.months} loais={loais} />
+          <p className="small">Cột là chi phí xếp chồng theo phân loại; vạch nét đứt là ngân sách của tháng đó.</p></>}
+      </section>
+    </div>
+
+    <div className="cd-grid" style={{ marginBottom: 18 }}>
+      <section className="panel">
+        <h2>Thông báo theo % ngân sách đã dùng</h2>
+        {top.length === 0 ? <p className="small">Chưa có thông báo có ngân sách.</p> : top.map(t => <div key={t.id} style={{ marginBottom: 12 }}>
+          <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
+            <span style={{ minWidth: 0 }}><b>{t.so_tb}</b> <span className="small">{t.ten}</span></span>
+            <b style={{ color: t.pct >= 100 ? '#B5455A' : 'inherit' }}>{Math.round(t.pct)}%</b></div>
+          <Track pct={t.pct} color={barColor(t.pct)} />
+          <div className="small">{money(t.cp)} / {money(t.ns)}{t.qua_han ? ' · quá hạn chưa quyết toán' : ''}</div>
+        </div>)}
+      </section>
+      <section className="panel">
+        <h2>Ngân sách và chi phí theo miền</h2>
+        {d.mien.length === 0 ? <p className="small">Chưa có dữ liệu theo miền.</p> : <>
+          {d.mien.map(r => <div key={r.mien} style={{ marginBottom: 12 }}>
+            <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}><b>{r.mien}</b>
+              <span className="small">{r.ns > 0 ? Math.round(r.cp / r.ns * 100) + '%' : '—'}</span></div>
+            <Track pct={r.ns / maxMien * 100} color="#B9CDF3" />
+            <div style={{ height: 3 }} />
+            <Track pct={r.cp / maxMien * 100} color={r.ns > 0 && r.cp > r.ns ? '#F2A7B5' : '#9ED9BF'} />
+            <div className="small">Ngân sách {compact(r.ns)} · Chi phí {compact(r.cp)}</div>
+          </div>)}
+          <p className="small">Thanh xanh dương: ngân sách. Thanh xanh lá (hồng nếu vượt): chi phí.</p></>}
+      </section>
+    </div>
+
+    <section className="panel" style={{ marginBottom: 18 }}>
+      <h2>Suất phân bổ{d.suat ? ' (tháng ' + d.suat.thang.split('-').reverse().join('/') + ')' : ''}</h2>
+      {!d.suat ? <p className="small">Chưa có dữ liệu phân bổ. Up file Phân bổ và file 5.1 ở Theo dõi tiến độ.</p> : <>
+        <div className="row" style={{ marginBottom: 12 }}>
+          {['Bình thường', 'Sắp đầy', 'Vượt định biên'].map(k => <span key={k} className="tag" style={{ background: ST[k], fontSize: 13, padding: '4px 12px' }}>{k}: {d.suat.dem[k] || 0} / {d.suat.tong_vung} vùng</span>)}
+        </div>
+        {d.suat.top.length === 0 ? <p className="small">Chưa có vùng nào từ 80% định biên.</p> :
+          <div style={{ overflowX: 'auto' }}><table>
+            <thead><tr><th>Chương trình</th><th>Vùng</th><th>Đã dùng / định biên</th><th>%</th><th>Trạng thái</th></tr></thead>
+            <tbody>{d.suat.top.map(r => <tr key={r.ten + r.vung}><td>{r.ten}</td><td>{r.vung}</td><td>{money(r.dung)} / {money(r.pb)}</td>
+              <td style={{ minWidth: 110 }}><Track pct={r.pt} color={barColor(r.pt)} /><span className="small">{Math.round(r.pt)}%</span></td>
+              <td><span className="tag" style={{ background: ST[r.tt] }}>{r.tt}</span></td></tr>)}</tbody></table></div>}
+        <p className="small"><Link href="/tien-do" style={{ color: 'var(--violet)' }}>Xem chi tiết ở Theo dõi tiến độ</Link></p></>}
+    </section>
   </>;
 }
