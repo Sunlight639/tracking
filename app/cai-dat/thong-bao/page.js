@@ -3,9 +3,9 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import '../cd.css';
 import { api } from '../../../lib/api';
+import BudgetGrid, { budgetCols, QG } from '../../../components/BudgetGrid';
 
 const money = n => Math.round(Number(n || 0)).toLocaleString('de-DE');
-const qty = n => Number(n || 0).toLocaleString('en-US');
 const today = () => new Date().toISOString().slice(0, 10);
 const mLabel = m => m.split('-').reverse().join('/');
 const dLabel = d => d ? d.split('-').reverse().join('/') : '';
@@ -24,7 +24,7 @@ function status(t) {
 }
 const pctOf = t => t.ngan_sach > 0 ? (t.chi_phi_tay + t.chi_phi_ht) / t.ngan_sach : null;
 const barColor = p => p >= 1 ? '#F2A7B5' : p >= 0.8 ? '#F5D77A' : '#9ED9BF';
-const EMPTY = { id: '', so_tb: '', ten: '', noi_dung: '', hinh_thuc: '', tu_ngay: '', den_ngay: '', goc_id: '', maStr: '', mode: 'vnd', chuan: '', cells: {}, gts: {} };
+const EMPTY = { id: '', so_tb: '', ten: '', noi_dung: '', hinh_thuc: '', tu_ngay: '', den_ngay: '', goc_id: '', maStr: '', mode: 'vnd', chuan: '', cells: {}, gts: {}, scope: 'mien', sel: null };
 
 function Bar({ p }) {
   if (p == null) return null;
@@ -48,9 +48,8 @@ function TBForm({ init, goc, miens, onDone, onClose }) {
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
   const codes = (goc ? goc.ma_ct : f.maStr.split(/[,\s;]+/)).map(s => s.trim()).filter(Boolean);
   const ms = months(f.tu_ngay.slice(0, 7), f.den_ngay.slice(0, 7));
-  const cols = miens.length ? miens : ['Chưa chia miền'];
-  const val = (m, c) => f.cells[m + '|' + c] || '';
-  const vnd = (m, c) => f.mode === 'vnd' ? Number(val(m, c)) || 0 : (Number(val(m, c)) || 0) * (f.gts[m] || 0);
+  const cols = budgetCols(f.scope, f.sel, miens);
+  const cell = (m, c) => f.cells[m + '|' + c] || '';
 
   useEffect(() => {
     if (f.mode !== 'suat' || !f.chuan || !ms.length) return;
@@ -63,7 +62,7 @@ function TBForm({ init, goc, miens, onDone, onClose }) {
   async function save() {
     const ngansach = [];
     ms.forEach(m => cols.forEach(c => {
-      const v = val(m, c); if (v === '') return;
+      const v = cell(m, c); if (v === '') return;
       ngansach.push(f.mode === 'vnd'
         ? { thang: m, mien: c, so_tien: Number(v), so_suat: '', gia_tri_suat: '', ma_ct_chuan: '' }
         : { thang: m, mien: c, so_tien: Math.round(Number(v) * (f.gts[m] || 0)), so_suat: Number(v), gia_tri_suat: f.gts[m] || 0, ma_ct_chuan: f.chuan });
@@ -87,27 +86,15 @@ function TBForm({ init, goc, miens, onDone, onClose }) {
     <label className="f"><span>Nội dung cơ bản</span><textarea rows={2} value={f.noi_dung} onChange={e => set('noi_dung', e.target.value)} style={{ font: 'inherit', padding: 8, border: '1px solid var(--line)', borderRadius: 10 }} /></label>
 
     <div className="rule">
-      <h3>Ngân sách A&P theo tháng và miền</h3>
-      <div className="line">
+      <h3>Ngân sách A&P theo tháng</h3>
+      <div className="line">Cách nhập:
         <label><input type="radio" checked={f.mode === 'vnd'} onChange={() => set('mode', 'vnd')} /> Nhập VNĐ</label>
         <label><input type="radio" checked={f.mode === 'suat'} onChange={() => set('mode', 'suat')} /> Nhập số suất</label>
         {f.mode === 'suat' && <select value={f.chuan} onChange={e => set('chuan', e.target.value)}>
           <option value="">Chọn mã CT chuẩn quy đổi</option>{codes.map(c => <option key={c}>{c}</option>)}</select>}
       </div>
-      {!ms.length ? <p className="small">Chọn thời gian chạy để hiện bảng ngân sách.</p> :
-        <div style={{ overflowX: 'auto' }}><table>
-          <thead><tr><th>Tháng</th>{f.mode === 'suat' && <th>1 suất</th>}{cols.map(c => <th key={c}>{c}</th>)}<th>Tổng VNĐ</th></tr></thead>
-          <tbody>
-            {ms.map(m => <tr key={m}><td>{mLabel(m)}</td>
-              {f.mode === 'suat' && <td>{f.gts[m] == null ? '—' : money(f.gts[m])}</td>}
-              {cols.map(c => <td key={c}><input type="number" style={{ width: 120 }} value={val(m, c)}
-                onChange={e => set('cells', { ...f.cells, [m + '|' + c]: e.target.value })} /></td>)}
-              <td><b>{money(cols.reduce((s, c) => s + vnd(m, c), 0))}</b></td></tr>)}
-            <tr><td><b>Tổng</b></td>{f.mode === 'suat' && <td />}
-              {cols.map(c => <td key={c}><b>{money(ms.reduce((s, m) => s + vnd(m, c), 0))}</b>
-                {f.mode === 'suat' && <div className="small">{qty(ms.reduce((s, m) => s + (Number(val(m, c)) || 0), 0))} suất</div>}</td>)}
-              <td><b>{money(ms.reduce((s, m) => s + cols.reduce((t, c) => t + vnd(m, c), 0), 0))}</b></td></tr>
-          </tbody></table></div>}
+      <BudgetGrid ms={ms} miens={miens} scope={f.scope} setScope={v => set('scope', v)} sel={f.sel} setSel={v => set('sel', v)}
+        mode={f.mode} cells={f.cells} setCells={v => set('cells', v)} gts={f.gts} />
     </div>
     <div className="row"><button className="btn" onClick={save}>Lưu thông báo</button><button className="btn ghost" onClick={onClose}>Hủy</button></div>
   </>;
@@ -187,7 +174,10 @@ export default function ThongBaoPage() {
     const d = await api('thongbao.get', { id: t.id });
     const cells = {}; let mode = 'vnd', chuan = '';
     d.ngansach.forEach(n => { if (n.so_suat !== '') { mode = 'suat'; chuan = n.ma_ct_chuan; } cells[n.thang + '|' + n.mien] = n.so_suat !== '' ? n.so_suat : n.so_tien; });
-    setModal({ kind: 'tb', goc, init: { ...EMPTY, ...d.tb, maStr: d.ma_ct.join(', '), mode, chuan, cells } });
+    // Nhận phạm vi đã lưu: có dòng "Toàn quốc" thì mở ở chế độ toàn quốc; nếu không thì chỉ hiện các miền đã có số
+    const scope = d.ngansach.some(n => n.mien === QG) ? 'qg' : 'mien';
+    const used = [...new Set(d.ngansach.map(n => n.mien))].filter(x => x !== QG);
+    setModal({ kind: 'tb', goc, init: { ...EMPTY, ...d.tb, maStr: d.ma_ct.join(', '), mode, chuan, cells, scope, sel: scope === 'mien' && used.length ? used : null } });
   }
   async function hide(t) { await api('thongbao.hide', { id: t.id, an: !t.an }); load(); }
   async function assign() {
@@ -230,7 +220,7 @@ export default function ThongBaoPage() {
   return <>
     <div className="hero" style={{ background: 'var(--peach)' }}>
       <h1>Thông báo, ngân sách, vùng miền</h1>
-      <p>Tạo thông báo, nhập ngân sách theo tháng và miền, gán mã CT, nhập chi phí tay và quản lý PDF.</p>
+      <p>Tạo thông báo, nhập ngân sách toàn quốc hoặc theo miền, gán mã CT, nhập chi phí tay và quản lý PDF.</p>
     </div>
     {err && <div className="msg">Chưa kết nối được dữ liệu: {err}</div>}
     <div className="grid">
