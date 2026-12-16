@@ -14,8 +14,8 @@ const money = n => Math.round(Number(n || 0)).toLocaleString('de-DE');
 const isTL = l => l === 'CTTL' || l === 'CTTB';
 const mLabel = m => m.split('-').reverse().join('/');
 const dLabel = d => d ? d.split('-').reverse().join('/') : '';
-const EMPTY = { ma_ct: '', ten_viet_tat: '', phan_loai: '', cach_tinh: '', quy_dinh: {} };
-const NT0 = { mode: 'co', tb_id: '', so_tb: '', ten: '', noi_dung: '', hinh_thuc: '', tu_ngay: '', den_ngay: '', bud: 'vnd', cells: {}, gts: {} };
+const EMPTY = { ma_ct: '', ten_viet_tat: '', phan_loai: '', cach_tinh: '', quy_dinh: { tu_ngay: '', den_ngay: '' } };
+const NT0 = { mode: 'co', tb_id: '', so_tb: '', ten: '', bud: 'vnd', cells: {}, gts: {} };
 
 function months(a, b) {
   if (!a || !b || a > b) return [];
@@ -34,14 +34,15 @@ const reward = (k, s) => k === 'pt' ? s + '% doanh số' : money(s) + ' VNĐ';
 function summary(c) {
   const q = c.quy_dinh || {};
   const sp = (q.sp || []).length + ' SP';
+  const tg = q.tu_ngay || q.den_ngay ? '. Áp dụng ' + (dLabel(q.tu_ngay) || '…') + ' - ' + (dLabel(q.den_ngay) || '…') : '';
   if (isTL(c.phan_loai)) {
     let s = 'Doanh số ' + q.ds_op + ' ' + money(q.ds_so) + ' ' + DVN[q.ds_dv] + ', thưởng ' + reward(q.thuong_kieu, q.thuong_so) + ', ' + sp;
     if (c.phan_loai === 'CTTB') s = 'Đạt trưng bày và ' + s.toLowerCase();
     if (q.quy && q.quy.bat) s += '. Có thưởng quý ' + q.quy.muc.length + ' mức';
-    return s;
+    return s + tg;
   }
   const s = 'Mua ' + q.mua_op + ' ' + money(q.mua_so) + ' ' + DVN[q.mua_dv] + ' tặng ' + money(q.tang_so) + ' ' + DVN[q.tang_dv] + ', ' + sp;
-  return c.phan_loai === 'CT nền' ? s + '. Tính theo dòng "Hàng KM" của file 5.1' : s;
+  return (c.phan_loai === 'CT nền' ? s + '. Tính theo dòng "Hàng KM" của file 5.1' : s) + tg;
 }
 
 function Sel({ value, onChange, opts }) {
@@ -98,32 +99,39 @@ export default function Page() {
   const setQuy = (k, v) => setQ('quy', { ...f.quy_dinh.quy, [k]: v });
   const setMuc = (i, k, v) => setQuy('muc', f.quy_dinh.quy.muc.map((m, j) => j === i ? { ...m, [k]: v } : m));
   const setNt = (k, v) => setNtState(p => ({ ...p, [k]: v }));
-  const pickLoai = l => setF(p => ({ ...p, phan_loai: l, quy_dinh: defaults(l) }));
+  // Đổi phân loại: giữ nguyên mốc thời gian đã chọn
+  const pickLoai = l => setF(p => ({ ...p, phan_loai: l, quy_dinh: { ...defaults(l), tu_ngay: p.quy_dinh.tu_ngay || '', den_ngay: p.quy_dinh.den_ngay || '' } }));
   const startNew = (ma = '') => { setF({ ...EMPTY, ma_ct: ma }); setNtState({ ...NT0, tb_id: ownerId[ma] || '' }); setEditing(false); setMsg(''); setNote(''); };
   const edit = c => {
-    setF({ ...c, quy_dinh: { ...defaults(c.phan_loai), ...c.quy_dinh } });
+    setF({ ...c, quy_dinh: { tu_ngay: '', den_ngay: '', ...defaults(c.phan_loai), ...c.quy_dinh } });
     setNtState({ ...NT0, tb_id: ownerId[c.ma_ct] || '' });
     setEditing(true); setMsg(''); setNote(''); window.scrollTo(0, 0);
   };
 
-  // Bảng ngân sách của thông báo mới
-  const ms = months(nt.tu_ngay.slice(0, 7), nt.den_ngay.slice(0, 7));
+  const q = f.quy_dinh;
+  const tu = q.tu_ngay || '', den = q.den_ngay || '';
+  const badRange = tu && den && den < tu;
+
+  // Bảng ngân sách của thông báo mới (theo mốc thời gian của mã CT)
+  const ms = months(tu.slice(0, 7), den.slice(0, 7));
   const cols = miens.length ? miens : ['Chưa chia miền'];
   const cell = (m, c) => nt.cells[m + '|' + c] || '';
   const vnd = (m, c) => nt.bud === 'vnd' ? Number(cell(m, c)) || 0 : (Number(cell(m, c)) || 0) * (nt.gts[m] || 0);
 
+  // Quy đổi giá trị 1 suất theo quy định đang nhập; API trả về lý do cụ thể nếu không quy đổi được
   useEffect(() => {
     if (nt.mode !== 'moi' || nt.bud !== 'suat' || !f.phan_loai || !ms.length) return;
-    api('ngansach.suatquy', { phan_loai: f.phan_loai, quy_dinh: f.quy_dinh, months: ms }).then(g => {
-      setNt('gts', g);
-      setNote(Object.values(g).some(v => v == null) ? 'Chưa quy đổi được số suất (quy định đang để trống, tặng/thưởng theo %, hoặc chưa chọn sản phẩm/giá). Hãy điền quy định hoặc nhập VNĐ.' : '');
-    }).catch(e => setNote(e.message));
-  }, [nt.mode, nt.bud, f.phan_loai, JSON.stringify(f.quy_dinh), nt.tu_ngay, nt.den_ngay]);
+    api('ngansach.suatquy', { phan_loai: f.phan_loai, quy_dinh: f.quy_dinh, months: ms })
+      .then(r => { setNt('gts', r.gia); setNote(r.ly_do || ''); })
+      .catch(e => { setNt('gts', {}); setNote(e.message); });
+  }, [nt.mode, nt.bud, f.phan_loai, JSON.stringify(f.quy_dinh)]);
 
   async function save() {
     if (!f.ma_ct.trim() || !f.phan_loai || !f.cach_tinh) return setMsg('Cần nhập mã CT, chọn phân loại và cách tính.');
+    if (badRange) return setMsg('Thời gian áp dụng không hợp lệ: "đến ngày" phải sau hoặc bằng "từ ngày".');
     if (nt.mode === 'co' && !nt.tb_id) return setMsg('Hãy chọn thông báo, hoặc chọn "Tạo thông báo mới" / "Chưa gán".');
-    if (nt.mode === 'moi' && (!nt.so_tb.trim() || !nt.ten.trim() || !nt.tu_ngay || !nt.den_ngay)) return setMsg('Thông báo mới cần có số TB, tên và thời gian chạy.');
+    if (nt.mode === 'moi' && (!nt.so_tb.trim() || !nt.ten.trim())) return setMsg('Thông báo mới cần có số TB và tên.');
+    if (nt.mode === 'moi' && (!tu || !den)) return setMsg('Tạo thông báo mới cần điền Thời gian áp dụng (từ ngày, đến ngày) ở phía trên.');
     const ma = f.ma_ct.trim();
     const ngansach = [];
     if (nt.mode === 'moi') {
@@ -134,7 +142,7 @@ export default function Page() {
           : { thang: m, mien: c, so_tien: Math.round(Number(v) * (nt.gts[m] || 0)), so_suat: Number(v), gia_tri_suat: nt.gts[m] || 0, ma_ct_chuan: ma });
       }));
       if (nt.bud === 'suat' && ms.some(m => cols.some(c => cell(m, c) !== '') && nt.gts[m] == null))
-        return setMsg('Chưa quy đổi được số suất sang VNĐ cho mã CT này. Hãy nhập VNĐ hoặc điền đủ quy định.');
+        return setMsg('Chưa quy đổi được số suất sang VNĐ: ' + (note || 'hãy nhập VNĐ.'));
     }
     setBusy(true); setMsg('');
     let saved = false;
@@ -143,7 +151,7 @@ export default function Page() {
       saved = true;
       let tbId = nt.tb_id;
       if (nt.mode === 'moi') {
-        tbId = await api('thongbao.save', { tb: { id: '', so_tb: nt.so_tb.trim(), ten: nt.ten.trim(), noi_dung: nt.noi_dung, hinh_thuc: nt.hinh_thuc, tu_ngay: nt.tu_ngay, den_ngay: nt.den_ngay, goc_id: '' }, ma_ct: [], ngansach });
+        tbId = await api('thongbao.save', { tb: { id: '', so_tb: nt.so_tb.trim(), ten: nt.ten.trim(), noi_dung: '', hinh_thuc: '', tu_ngay: tu, den_ngay: den, goc_id: '' }, ma_ct: [], ngansach });
       }
       if (nt.mode !== 'khong' && tbId) await api('thongbao.assign', { ma_ct: ma, tb_id: tbId });
       setMsg('Đã lưu ' + ma + (nt.mode === 'moi' ? ', đã tạo thông báo ' + nt.so_tb + ' và gán mã CT.' : nt.mode === 'co' ? ' và gán vào thông báo ' + (chosenTb ? chosenTb.so_tb : '') + '.' : '.') +
@@ -161,7 +169,6 @@ export default function Page() {
     await api('caidat.delete', { ma_ct: c.ma_ct }); load();
   }
 
-  const q = f.quy_dinh;
   const nen = f.phan_loai === 'CT nền';
   const shown = list.filter(c => (c.ma_ct + ' ' + c.ten_viet_tat + ' ' + c.phan_loai).toLowerCase().includes(search.toLowerCase()));
   const ready = f.phan_loai && f.cach_tinh;
@@ -170,7 +177,7 @@ export default function Page() {
     <>
       <div className="hero" style={{ background: 'var(--peach)' }}>
         <h1>Cài đặt chương trình</h1>
-        <p>Cài mã CT, quy định, thông báo và ngân sách trong một lần.</p>
+        <p>Cài mã CT, quy định, thời gian áp dụng, thông báo và ngân sách trong một lần.</p>
       </div>
 
       {pending.length > 0 && <>
@@ -188,6 +195,16 @@ export default function Page() {
             <label className="f"><span>Tên viết tắt (không bắt buộc)</span><input type="text" value={f.ten_viet_tat} onChange={e => set('ten_viet_tat', e.target.value)} /></label>
             <label className="f"><span>Phân loại</span><Sel value={f.phan_loai} onChange={pickLoai} opts={[['', 'Chọn phân loại'], ...LOAI.map(l => [l, l])]} /></label>
             <label className="f"><span>Cách tính chi phí</span><Sel value={f.cach_tinh} onChange={v => set('cach_tinh', v)} opts={[['', 'Chọn cách tính'], ['he_thong', 'Theo hệ thống'], ['tay', 'Tự nhập tay']]} /></label>
+          </div>
+
+          <div className="rule">
+            <h3>Thời gian áp dụng</h3>
+            <div className="f2">
+              <label className="f"><span>Từ ngày</span><input type="date" value={tu} onChange={e => setQ('tu_ngay', e.target.value)} /></label>
+              <label className="f"><span>Đến ngày</span><input type="date" value={den} onChange={e => setQ('den_ngay', e.target.value)} /></label>
+            </div>
+            {badRange && <p className="small" style={{ color: '#9b3b4f' }}>"Đến ngày" đang trước "Từ ngày".</p>}
+            <p className="small">Không bắt buộc. Nếu chọn "Tạo thông báo mới" bên dưới thì thông báo dùng đúng thời gian này.</p>
           </div>
 
           {ready && !isTL(f.phan_loai) && <div className="rule">
@@ -236,7 +253,10 @@ export default function Page() {
                 <option value="">Chọn thông báo</option>
                 {gocTb.map(t => <option key={t.id} value={t.id}>{t.so_tb} {t.ten} ({dLabel(t.tu_ngay)} - {dLabel(t.den_ngay)})</option>)}
               </select>
-              {chosenTb && <p className="small">Ngân sách hiện tại của thông báo này: <b>{money(chosenTb.ngan_sach)}</b> VNĐ. Muốn đổi ngân sách thì sửa ở tab "Thông báo, ngân sách, vùng miền". Mỗi mã CT chỉ thuộc một thông báo.</p>}
+              {chosenTb && <>
+                <p className="small">Thời gian của thông báo này: <b>{dLabel(chosenTb.tu_ngay)} - {dLabel(chosenTb.den_ngay)}</b>. Ngân sách hiện tại: <b>{money(chosenTb.ngan_sach)}</b> VNĐ. Muốn đổi ngân sách thì sửa ở tab "Thông báo, ngân sách, vùng miền". Mỗi mã CT chỉ thuộc một thông báo.</p>
+                <button type="button" className="btn ghost" onClick={() => setF(p => ({ ...p, quy_dinh: { ...p.quy_dinh, tu_ngay: chosenTb.tu_ngay, den_ngay: chosenTb.den_ngay } }))}>Dùng thời gian của thông báo</button>
+              </>}
               {gocTb.length === 0 && <p className="small">Chưa có thông báo nào, hãy chọn "Tạo thông báo mới".</p>}
             </>}
 
@@ -244,17 +264,14 @@ export default function Page() {
               <div className="f2">
                 <label className="f"><span>Số thông báo</span><input type="text" value={nt.so_tb} onChange={e => setNt('so_tb', e.target.value)} /></label>
                 <label className="f"><span>Tên chương trình</span><input type="text" value={nt.ten} onChange={e => setNt('ten', e.target.value)} /></label>
-                <label className="f"><span>Từ ngày</span><input type="date" value={nt.tu_ngay} onChange={e => setNt('tu_ngay', e.target.value)} /></label>
-                <label className="f"><span>Đến ngày</span><input type="date" value={nt.den_ngay} onChange={e => setNt('den_ngay', e.target.value)} /></label>
-                <label className="f"><span>Hình thức khuyến mãi</span><input type="text" value={nt.hinh_thuc} onChange={e => setNt('hinh_thuc', e.target.value)} /></label>
-                <label className="f"><span>Nội dung cơ bản</span><input type="text" value={nt.noi_dung} onChange={e => setNt('noi_dung', e.target.value)} /></label>
               </div>
+              <p className="small">Thời gian chạy của thông báo: {tu && den ? <b>{dLabel(tu)} - {dLabel(den)}</b> : 'chưa điền, hãy điền ở mục "Thời gian áp dụng" phía trên'}.</p>
               <div className="line">Ngân sách A&P:
                 <label><input type="radio" checked={nt.bud === 'vnd'} onChange={() => setNt('bud', 'vnd')} /> Nhập VNĐ</label>
                 <label><input type="radio" checked={nt.bud === 'suat'} onChange={() => setNt('bud', 'suat')} /> Nhập số suất (quy đổi theo mã CT này)</label>
               </div>
-              {note && <div className="msg">{note}</div>}
-              {!ms.length ? <p className="small">Chọn thời gian chạy để hiện bảng ngân sách theo tháng và miền.</p> :
+              {nt.bud === 'suat' && note && <div className="msg">{note}</div>}
+              {!ms.length ? <p className="small">Điền thời gian áp dụng để hiện bảng ngân sách theo tháng và miền.</p> :
                 <div style={{ overflowX: 'auto' }}><table>
                   <thead><tr><th>Tháng</th>{nt.bud === 'suat' && <th>1 suất</th>}{cols.map(c => <th key={c}>{c}</th>)}<th>Tổng VNĐ</th></tr></thead>
                   <tbody>
@@ -267,7 +284,7 @@ export default function Page() {
                       {cols.map(c => <td key={c}><b>{money(ms.reduce((s, m) => s + vnd(m, c), 0))}</b></td>)}
                       <td><b>{money(ms.reduce((s, m) => s + cols.reduce((t, c) => t + vnd(m, c), 0), 0))}</b></td></tr>
                   </tbody></table></div>}
-              <p className="small">Có thể để trống ngân sách và nhập sau ở tab "Thông báo, ngân sách, vùng miền". Thông báo mới sẽ có mã CT này; muốn thêm mã CT khác vào cùng thông báo, ở lần cài mã CT sau hãy chọn "Chọn thông báo có sẵn".</p>
+              <p className="small">Có thể để trống ngân sách và nhập sau ở tab "Thông báo, ngân sách, vùng miền". Muốn thêm mã CT khác vào cùng thông báo, ở lần cài mã CT sau hãy chọn "Chọn thông báo có sẵn".</p>
             </>}
           </div>}
 
