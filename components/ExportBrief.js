@@ -2,9 +2,10 @@
 import { useState } from 'react';
 import { buildBrief } from '../lib/brief';
 import { BRIEF_LOG } from '../lib/brief-log';
+import { BRIEF_LOG2 } from '../lib/brief-log2';
 import { api } from '../lib/api';
 
-const makeText = stats => buildBrief(stats) + BRIEF_LOG;
+const makeText = stats => buildBrief(stats) + BRIEF_LOG + BRIEF_LOG2;
 const fileName = () => 'brief-ctkm-' + new Date().toISOString().slice(0, 10) + '.md';
 
 // Lấy số dòng từng tab, chờ tối đa 15 giây (không bắt buộc cho brief)
