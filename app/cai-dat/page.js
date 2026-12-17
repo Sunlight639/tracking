@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import './cd.css';
 import { api } from '../../lib/api';
+import BudgetGrid, { budgetCols } from '../../components/BudgetGrid';
 
 const LOAI = ['CTKM', 'Ontop', 'CT nền', 'CTTL', 'CTTB', 'CT khác'];
 const OPS = ['>', '>=', '=', '<=', '<'];
@@ -12,10 +13,9 @@ const DV_TANG_NEN = [['le', 'lẻ (gói/hộp/túi)'], ['thung', 'thùng'], ['lo
 const DVN = { thung: 'thùng', le: 'lẻ', loc: 'lốc', vnd: 'VNĐ', pt: '%' };
 const money = n => Math.round(Number(n || 0)).toLocaleString('de-DE');
 const isTL = l => l === 'CTTL' || l === 'CTTB';
-const mLabel = m => m.split('-').reverse().join('/');
 const dLabel = d => d ? d.split('-').reverse().join('/') : '';
 const EMPTY = { ma_ct: '', ten_viet_tat: '', phan_loai: '', cach_tinh: '', quy_dinh: { tu_ngay: '', den_ngay: '' } };
-const NT0 = { mode: 'co', tb_id: '', so_tb: '', ten: '', bud: 'vnd', cells: {}, gts: {} };
+const NT0 = { mode: 'co', tb_id: '', so_tb: '', ten: '', bud: 'vnd', cells: {}, gts: {}, scope: 'mien', sel: null };
 
 function months(a, b) {
   if (!a || !b || a > b) return [];
@@ -112,11 +112,10 @@ export default function Page() {
   const tu = q.tu_ngay || '', den = q.den_ngay || '';
   const badRange = tu && den && den < tu;
 
-  // Bảng ngân sách của thông báo mới (theo mốc thời gian của mã CT)
+  // Bảng ngân sách của thông báo mới (theo mốc thời gian của mã CT, phạm vi toàn quốc hoặc theo miền)
   const ms = months(tu.slice(0, 7), den.slice(0, 7));
-  const cols = miens.length ? miens : ['Chưa chia miền'];
+  const cols = budgetCols(nt.scope, nt.sel, miens);
   const cell = (m, c) => nt.cells[m + '|' + c] || '';
-  const vnd = (m, c) => nt.bud === 'vnd' ? Number(cell(m, c)) || 0 : (Number(cell(m, c)) || 0) * (nt.gts[m] || 0);
 
   // Quy đổi giá trị 1 suất theo quy định đang nhập; API trả về lý do cụ thể nếu không quy đổi được
   useEffect(() => {
@@ -266,24 +265,13 @@ export default function Page() {
                 <label className="f"><span>Tên chương trình</span><input type="text" value={nt.ten} onChange={e => setNt('ten', e.target.value)} /></label>
               </div>
               <p className="small">Thời gian chạy của thông báo: {tu && den ? <b>{dLabel(tu)} - {dLabel(den)}</b> : 'chưa điền, hãy điền ở mục "Thời gian áp dụng" phía trên'}.</p>
-              <div className="line">Ngân sách A&P:
+              <div className="line">Cách nhập ngân sách A&P:
                 <label><input type="radio" checked={nt.bud === 'vnd'} onChange={() => setNt('bud', 'vnd')} /> Nhập VNĐ</label>
                 <label><input type="radio" checked={nt.bud === 'suat'} onChange={() => setNt('bud', 'suat')} /> Nhập số suất (quy đổi theo mã CT này)</label>
               </div>
               {nt.bud === 'suat' && note && <div className="msg">{note}</div>}
-              {!ms.length ? <p className="small">Điền thời gian áp dụng để hiện bảng ngân sách theo tháng và miền.</p> :
-                <div style={{ overflowX: 'auto' }}><table>
-                  <thead><tr><th>Tháng</th>{nt.bud === 'suat' && <th>1 suất</th>}{cols.map(c => <th key={c}>{c}</th>)}<th>Tổng VNĐ</th></tr></thead>
-                  <tbody>
-                    {ms.map(m => <tr key={m}><td>{mLabel(m)}</td>
-                      {nt.bud === 'suat' && <td>{nt.gts[m] == null ? '—' : money(nt.gts[m])}</td>}
-                      {cols.map(c => <td key={c}><input type="number" style={{ width: 110 }} value={cell(m, c)}
-                        onChange={e => setNt('cells', { ...nt.cells, [m + '|' + c]: e.target.value })} /></td>)}
-                      <td><b>{money(cols.reduce((s, c) => s + vnd(m, c), 0))}</b></td></tr>)}
-                    <tr><td><b>Tổng</b></td>{nt.bud === 'suat' && <td />}
-                      {cols.map(c => <td key={c}><b>{money(ms.reduce((s, m) => s + vnd(m, c), 0))}</b></td>)}
-                      <td><b>{money(ms.reduce((s, m) => s + cols.reduce((t, c) => t + vnd(m, c), 0), 0))}</b></td></tr>
-                  </tbody></table></div>}
+              <BudgetGrid ms={ms} miens={miens} scope={nt.scope} setScope={v => setNt('scope', v)} sel={nt.sel} setSel={v => setNt('sel', v)}
+                mode={nt.bud} cells={nt.cells} setCells={v => setNt('cells', v)} gts={nt.gts} />
               <p className="small">Có thể để trống ngân sách và nhập sau ở tab "Thông báo, ngân sách, vùng miền". Muốn thêm mã CT khác vào cùng thông báo, ở lần cài mã CT sau hãy chọn "Chọn thông báo có sẵn".</p>
             </>}
           </div>}
