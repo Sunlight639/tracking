@@ -6,7 +6,7 @@ const money = n => Math.round(Number(n || 0)).toLocaleString('de-DE');
 const qty = n => Number(n || 0).toLocaleString('en-US');
 const pct = (a, b) => b > 0 ? a / b : null;
 const today = () => new Date().toISOString().slice(0, 10);
-const TT_COLOR = { 'Còn suất': 'var(--mint)', 'Sắp đầy': 'var(--butter)', 'Vượt định biên': 'var(--rose)', 'Ngoài phân bổ': 'var(--peach)', 'Chưa phân bổ': 'var(--lav)' };
+const mLabel = m => m.split('-').reverse().join('/');
 
 function useData(action, thang) {
   const [d, setD] = useState(null), [err, setErr] = useState('');
@@ -34,8 +34,9 @@ export function ChiPhiView({ thang }) {
       <div className="alert" style={{ background: 'var(--butter)' }}><b>{near.length}</b>Sắp vượt (từ 80%)</div>
       <div className="alert" style={{ background: 'var(--peach)' }}><b>{late.length}</b>Quá hạn chưa quyết toán</div>
     </div>
+    <p className="small">Đang xem tháng <b>{mLabel(thang)}</b>. Các cột "tháng" chỉ tính trong tháng này; các cột "lũy kế" cộng từ đầu chương trình đến hết tháng này. Bấm vào một dòng để xem chi tiết theo mã CT và theo miền.</p>
     <div style={{ overflowX: 'auto' }}><table>
-      <thead><tr><th>Số TB</th><th>Chương trình</th><th>Ngân sách tháng</th><th>Chi phí tháng</th><th>Tháng</th><th>Ngân sách lũy kế</th><th>Chi phí lũy kế</th><th>Lũy kế</th></tr></thead>
+      <thead><tr><th>Số TB</th><th>Chương trình</th><th>Ngân sách tháng</th><th>Chi phí tháng</th><th>% thực hiện tháng</th><th>Ngân sách lũy kế</th><th>Chi phí lũy kế</th><th>% thực hiện lũy kế</th></tr></thead>
       <tbody>{d.length === 0 && <tr><td colSpan={8} className="small">Chưa có thông báo nào.</td></tr>}
         {d.map(t => [
           <tr key={t.id} onClick={() => setOpen(open === t.id ? '' : t.id)} style={{ cursor: 'pointer' }}>
@@ -47,30 +48,21 @@ export function ChiPhiView({ thang }) {
               <div><b>Theo mã CT</b><table><thead><tr><th>Mã CT</th><th>Hệ thống tháng</th><th>Hệ thống lũy kế</th><th>Nhập tay tháng</th><th>Nhập tay lũy kế</th></tr></thead>
                 <tbody>{t.theoCT.length === 0 && <tr><td colSpan={5} className="small">Chưa có chi phí.</td></tr>}
                   {t.theoCT.map(r => <tr key={r.ma_ct}><td>{r.ma_ct}</td><td>{money(r.ht_thang)}</td><td>{money(r.ht_lk)}</td><td>{money(r.tay_thang)}</td><td>{money(r.tay_lk)}</td></tr>)}</tbody></table></div>
-              <div><b>Theo miền (lũy kế)</b><table><thead><tr><th>Miền</th><th>Ngân sách</th><th>Chi phí</th><th>%</th></tr></thead>
-                <tbody>{t.theoMien.map(r => <tr key={r.mien}><td>{r.mien}</td><td>{money(r.ns)}</td><td>{money(r.cp)}</td><td><Bar p={pct(r.cp, r.ns)} /></td></tr>)}</tbody></table></div>
+              <div><b>Theo miền (lũy kế đến hết tháng {mLabel(thang)})</b><table><thead><tr><th>Miền</th><th>Ngân sách</th><th>Chi phí</th><th>% thực hiện</th></tr></thead>
+                <tbody>{t.theoMien.length === 0 && <tr><td colSpan={4} className="small">Chưa có ngân sách hoặc chi phí.</td></tr>}
+                  {t.theoMien.map(r => <tr key={r.mien} style={r.kieu === 'gop' ? { opacity: 0.65 } : undefined}>
+                    <td>{r.kieu === 'gop' ? '↳ ' : ''}{r.mien}{r.kieu === 'qg' && <div className="small">Gồm chi phí của các miền chưa có ngân sách riêng</div>}</td>
+                    <td>{r.kieu === 'gop' ? '—' : money(r.ns)}</td>
+                    <td>{money(r.cp)}</td>
+                    <td>{r.kieu === 'gop' ? <span className="small">tính vào Toàn quốc</span> : <Bar p={pct(r.cp, r.ns)} />}</td></tr>)}
+                  {t.theoMien.length > 0 && <tr><td><b>Tổng</b></td><td><b>{money(t.tong.ns)}</b></td><td><b>{money(t.tong.cp)}</b></td><td><Bar p={pct(t.tong.cp, t.tong.ns)} /></td></tr>}
+                </tbody></table></div>
             </div></td></tr>])}</tbody></table></div>
   </>;
 }
 
-export function SuatView({ thang }) {
-  const [d, err] = useData('tiendo.suat', thang);
-  const [q, setQ] = useState(''), [onlyWarn, setOnlyWarn] = useState(false);
-  if (!d) return <Wait err={err} />;
-  const shown = d.filter(r => (r.ma_ct + ' ' + r.vung + ' ' + r.mien).toLowerCase().includes(q.toLowerCase()) &&
-    (!onlyWarn || ['Sắp đầy', 'Vượt định biên', 'Ngoài phân bổ'].includes(r.tt)));
-  return <>
-    <div className="row" style={{ marginBottom: 12, alignItems: 'center' }}>
-      <input type="text" placeholder="Tìm mã CT, vùng, miền" value={q} onChange={e => setQ(e.target.value)} />
-      <label className="small"><input type="checkbox" checked={onlyWarn} onChange={e => setOnlyWarn(e.target.checked)} /> Chỉ hiện vùng cần chú ý</label>
-    </div>
-    <div style={{ overflowX: 'auto' }}><table>
-      <thead><tr><th>Mã CT</th><th>Miền</th><th>Vùng</th><th>Phân bổ</th><th>Đã dùng</th><th>Còn lại</th><th>%</th><th>Trạng thái</th></tr></thead>
-      <tbody>{shown.length === 0 && <tr><td colSpan={8} className="small">Chưa có dữ liệu suất tháng này. Hãy up file 5.1 và file phân bổ.</td></tr>}
-        {shown.map(r => <tr key={r.ma_ct + r.vung}><td>{r.ma_ct}</td><td>{r.mien}</td><td>{r.vung}</td><td>{qty(r.pb)}</td><td>{qty(r.dung)}</td>
-          <td>{qty(r.con)}</td><td><Bar p={r.pt} /></td><td><span className="tag" style={{ background: TT_COLOR[r.tt] }}>{r.tt}</span></td></tr>)}</tbody></table></div>
-  </>;
-}
+// Tab "Suất theo mã CT" đã bỏ. Giữ lại hàm rỗng để các file cũ lỡ còn import thì không bị lỗi build.
+export function SuatView() { return null; }
 
 export function ThuongView({ thang }) {
   const [d, err] = useData('tiendo.thuong', thang);
