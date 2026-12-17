@@ -24,10 +24,12 @@ function DataTab({ thang }) {
   const load = () => api('dulieu.status', { thang }).then(setSt).catch(e => setMsg(e.message));
   useEffect(() => { setSt(null); load(); }, [thang]);
 
-  async function runCalc() {
+  async function runCalc(truoc) {
+    // Khi bấm nút "Tính lại", tham số là sự kiện click nên bỏ qua
+    const dau = typeof truoc === 'string' ? truoc + ' ' : '';
     setBusy('Đang tính chi phí và thưởng tháng ' + mLabel(thang) + '…');
-    try { await api('tinh.run', { thang }); setMsg('Đã tính xong tháng ' + mLabel(thang) + '.'); }
-    catch (e) { setMsg('Lỗi khi tính: ' + e.message); }
+    try { await api('tinh.run', { thang }); setMsg(dau + 'Đã tính xong tháng ' + mLabel(thang) + '.'); }
+    catch (e) { setMsg(dau + 'Lỗi khi tính: ' + e.message); }
     setBusy(''); load();
   }
   async function upload(f, e) {
@@ -36,11 +38,11 @@ function DataTab({ thang }) {
     setMsg('');
     try {
       setBusy('Đang đọc và gộp ' + f.label + '…');
-      const tables = await parseMonthly(f.id, file, thang);
+      // _note là ghi chú để hiển thị, không phải bảng dữ liệu nên tách riêng, không gửi lên
+      const { _note, ...tables } = await parseMonthly(f.id, file, thang);
       for (const [name, rows] of Object.entries(tables))
         await sendTable(thang, name, rows, (d, t) => setBusy('Đang gửi ' + f.label + ': ' + qty(d) + ' / ' + qty(t) + ' dòng'));
-      setMsg(f.label + ' đã lưu.');
-      await runCalc();
+      await runCalc(f.label + ' đã lưu.' + (_note ? ' ' + _note : ''));
     } catch (err) { setMsg('Lỗi ' + f.label + ': ' + err.message); setBusy(''); load(); }
   }
   async function clearMonth() {
