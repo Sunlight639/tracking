@@ -4,6 +4,7 @@ import '../cai-dat/cd.css';
 import '../up-thong-tin/up.css';
 import { api } from '../../lib/api';
 import { FILES, parseMonthly, sendTable } from '../../lib/monthly';
+import { parse51 } from '../../lib/doc51';
 import { ChiPhiView, SuatView, ThuongView, SaoLuuView } from '../../components/TienDoViews';
 import SuatCTView from '../../components/SuatCTView';
 
@@ -38,8 +39,14 @@ function DataTab({ thang }) {
     setMsg('');
     try {
       setBusy('Đang đọc và gộp ' + f.label + '…');
+      // File 5.1 dạng CSV dùng bộ đọc riêng cho file lớn
+      const csv51 = f.id === 'f51' && /\.(csv|txt)$/i.test(file.name);
+      if (f.id === 'f51' && !csv51 && file.size > 15 * 1024 * 1024)
+        throw new Error('File Excel quá lớn. Hãy mở bằng Excel, Save As -> CSV UTF-8 rồi up lại.');
       // _note là ghi chú để hiển thị, không phải bảng dữ liệu nên tách riêng, không gửi lên
-      const { _note, ...tables } = await parseMonthly(f.id, file, thang);
+      const { _note, ...tables } = csv51
+        ? await parse51(file, setBusy)
+        : await parseMonthly(f.id, file, thang);
       for (const [name, rows] of Object.entries(tables))
         await sendTable(thang, name, rows, (d, t) => setBusy('Đang gửi ' + f.label + ': ' + qty(d) + ' / ' + qty(t) + ' dòng'));
       await runCalc(f.label + ' đã lưu.' + (_note ? ' ' + _note : ''));
@@ -69,7 +76,7 @@ function DataTab({ thang }) {
           <div className="up-body">
             <span className="small">{st ? label : 'Đang tải…'}</span>
             <label className="drop" style={{ opacity: busy ? 0.5 : 1 }}>
-              <input type="file" accept=".xlsx,.xls,.csv" disabled={!!busy} onChange={e => upload(f, e)} />Chọn file {f.label}
+              <input type="file" accept=".xlsx,.xls,.csv,.txt" disabled={!!busy} onChange={e => upload(f, e)} />Chọn file {f.label}
             </label>
           </div>
         </section>;
@@ -80,7 +87,7 @@ function DataTab({ thang }) {
         <h2>Cảnh báo tính toán ({st?.warn?.length || 0})</h2>
         {!st?.warn?.length ? <p className="small">Không có cảnh báo.</p> :
           <ul className="errs" style={{ maxHeight: 260 }}>{st.warn.map(w => <li key={w}>{w}</li>)}</ul>}
-        <p className="small">File 2.2, 5.1 lớn nên lưu CSV UTF-8 để đọc nhanh. File Excel hơn 40MB sẽ bị từ chối.</p>
+        <p className="small">File 5.1 lớn hãy lưu thành CSV UTF-8 trước khi up.</p>
       </section>
       <SaoLuuView />
     </div>
