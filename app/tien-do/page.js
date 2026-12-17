@@ -4,14 +4,13 @@ import '../cai-dat/cd.css';
 import '../up-thong-tin/up.css';
 import { api } from '../../lib/api';
 import { FILES, parseMonthly, sendTable } from '../../lib/monthly';
-import { parse51 } from '../../lib/doc51';
-import { ChiPhiView, SuatView, ThuongView, SaoLuuView } from '../../components/TienDoViews';
+import { ChiPhiView, ThuongView, SaoLuuView } from '../../components/TienDoViews';
 import SuatCTView from '../../components/SuatCTView';
 
 const qty = n => Number(n || 0).toLocaleString('en-US');
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 const mLabel = m => m.split('-').reverse().join('/');
-const TABS = [['dl', 'Dữ liệu tháng'], ['cp', 'Chi phí và ngân sách'], ['suatct', 'Theo dõi suất CT'], ['suat', 'Suất theo mã CT'], ['th', 'Thưởng NPP']];
+const TABS = [['dl', 'Dữ liệu tháng'], ['cp', 'Chi phí và ngân sách'], ['suatct', 'Theo dõi suất CT'], ['th', 'Thưởng NPP']];
 function stLabel(v) {
   if (!v) return ['Chưa up', 'var(--lav)'];
   const [a, b] = v.split('|');
@@ -25,12 +24,10 @@ function DataTab({ thang }) {
   const load = () => api('dulieu.status', { thang }).then(setSt).catch(e => setMsg(e.message));
   useEffect(() => { setSt(null); load(); }, [thang]);
 
-  async function runCalc(truoc) {
-    // Khi bấm nút "Tính lại", tham số là sự kiện click nên bỏ qua
-    const dau = typeof truoc === 'string' ? truoc + ' ' : '';
+  async function runCalc(prefix) {
     setBusy('Đang tính chi phí và thưởng tháng ' + mLabel(thang) + '…');
-    try { await api('tinh.run', { thang }); setMsg(dau + 'Đã tính xong tháng ' + mLabel(thang) + '.'); }
-    catch (e) { setMsg(dau + 'Lỗi khi tính: ' + e.message); }
+    try { await api('tinh.run', { thang }); setMsg((prefix ? prefix + ' ' : '') + 'Đã tính xong tháng ' + mLabel(thang) + '.'); }
+    catch (e) { setMsg((prefix ? prefix + ' ' : '') + 'Lỗi khi tính: ' + e.message); }
     setBusy(''); load();
   }
   async function upload(f, e) {
@@ -38,15 +35,8 @@ function DataTab({ thang }) {
     if (!file) return;
     setMsg('');
     try {
-      setBusy('Đang đọc và gộp ' + f.label + '…');
-      // File 5.1 dạng CSV dùng bộ đọc riêng cho file lớn
-      const csv51 = f.id === 'f51' && /\.(csv|txt)$/i.test(file.name);
-      if (f.id === 'f51' && !csv51 && file.size > 15 * 1024 * 1024)
-        throw new Error('File Excel quá lớn. Hãy mở bằng Excel, Save As -> CSV UTF-8 rồi up lại.');
-      // _note là ghi chú để hiển thị, không phải bảng dữ liệu nên tách riêng, không gửi lên
-      const { _note, ...tables } = csv51
-        ? await parse51(file, setBusy)
-        : await parseMonthly(f.id, file, thang);
+      setBusy('Đang đọc và gộp ' + f.label + '… (file lớn có thể mất vài phút, đừng đóng tab)');
+      const { _note, ...tables } = await parseMonthly(f.id, file, thang);
       for (const [name, rows] of Object.entries(tables))
         await sendTable(thang, name, rows, (d, t) => setBusy('Đang gửi ' + f.label + ': ' + qty(d) + ' / ' + qty(t) + ' dòng'));
       await runCalc(f.label + ' đã lưu.' + (_note ? ' ' + _note : ''));
@@ -62,7 +52,7 @@ function DataTab({ thang }) {
 
   return <>
     <div className="row" style={{ alignItems: 'center', marginBottom: 14 }}>
-      <button className="btn" disabled={!!busy} onClick={runCalc}>Tính lại</button>
+      <button className="btn" disabled={!!busy} onClick={() => runCalc()}>Tính lại</button>
       <button className="btn ghost" disabled={!!busy} onClick={clearMonth}>Xóa dữ liệu tháng này</button>
       {st?.tinh_luc && <span className="small">Tính lần cuối: {new Date(st.tinh_luc).toLocaleString('vi-VN')}</span>}
     </div>
@@ -76,7 +66,7 @@ function DataTab({ thang }) {
           <div className="up-body">
             <span className="small">{st ? label : 'Đang tải…'}</span>
             <label className="drop" style={{ opacity: busy ? 0.5 : 1 }}>
-              <input type="file" accept=".xlsx,.xls,.csv,.txt" disabled={!!busy} onChange={e => upload(f, e)} />Chọn file {f.label}
+              <input type="file" accept=".xlsx,.xls,.csv" disabled={!!busy} onChange={e => upload(f, e)} />Chọn file {f.label}
             </label>
           </div>
         </section>;
@@ -87,7 +77,7 @@ function DataTab({ thang }) {
         <h2>Cảnh báo tính toán ({st?.warn?.length || 0})</h2>
         {!st?.warn?.length ? <p className="small">Không có cảnh báo.</p> :
           <ul className="errs" style={{ maxHeight: 260 }}>{st.warn.map(w => <li key={w}>{w}</li>)}</ul>}
-        <p className="small">File 5.1 lớn hãy lưu thành CSV UTF-8 trước khi up.</p>
+        <p className="small">Cài đặt chương trình (CT nền, CTTL, CTTB) trước khi up 5.1 và 2.2. File lớn nên lưu CSV UTF-8 để đọc nhanh. Đổi cài đặt sau khi up thì up lại file tương ứng.</p>
       </section>
       <SaoLuuView />
     </div>
@@ -112,7 +102,6 @@ export default function Page() {
     {tab === 'dl' && <DataTab thang={thang} />}
     {tab === 'cp' && <ChiPhiView thang={thang} />}
     {tab === 'suatct' && <SuatCTView thang={thang} />}
-    {tab === 'suat' && <SuatView thang={thang} />}
     {tab === 'th' && <ThuongView thang={thang} />}
   </>;
 }
