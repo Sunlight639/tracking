@@ -4,6 +4,7 @@ import '../cai-dat/cd.css';
 import '../up-thong-tin/up.css';
 import { api } from '../../lib/api';
 import { FILES, parseMonthly, sendTable } from '../../lib/monthly';
+import { parse22 } from '../../lib/doc22';
 import { ChiPhiView, ThuongView, SaoLuuView } from '../../components/TienDoViews';
 import SuatCTView from '../../components/SuatCTView';
 import CTNenView from '../../components/CTNenView';
@@ -49,8 +50,14 @@ function DataTab({ thang }) {
     if (!file) return;
     setMsg('');
     try {
+      const isCsv = /\.(csv|txt)$/i.test(file.name);
+      if (f.id === 'f22' && !isCsv && file.size > 15 * 1024 * 1024)
+        throw new Error('File Excel quá nặng (' + Math.round(file.size / 1048576) + 'MB). Hãy mở bằng Excel, Save As -> CSV UTF-8 rồi up lại.');
       setBusy('Đang đọc và gộp ' + f.label + '… (file lớn có thể mất vài phút, đừng đóng tab)');
-      const { _note, ...tables } = await parseMonthly(f.id, file, thang);
+      const parsed = f.id === 'f22' && isCsv
+        ? await parse22(file, p => setBusy('Đang đọc và gộp ' + f.label + ': ' + p + '% (đừng đóng tab)'))
+        : await parseMonthly(f.id, file, thang);
+      const { _note, ...tables } = parsed;
       for (const [name, rows] of Object.entries(tables))
         await sendTable(thang, name, rows, (d, t) => setBusy('Đang gửi ' + f.label + ': ' + qty(d) + ' / ' + qty(t) + ' dòng'));
       await runCalc(f.label + ' đã lưu.' + (_note ? ' ' + _note : ''));
@@ -91,7 +98,7 @@ function DataTab({ thang }) {
         <h2>Cảnh báo tính toán ({st?.warn?.length || 0})</h2>
         {!st?.warn?.length ? <p className="small">Không có cảnh báo.</p> :
           <ul className="errs" style={{ maxHeight: 260 }}>{st.warn.map(w => <li key={w}>{w}</li>)}</ul>}
-        <p className="small">Cài đặt chương trình (CT nền, CTTL, CTTB) trước khi up 5.1 và 2.2. File lớn nên lưu CSV UTF-8 để đọc nhanh. Đổi cài đặt sau khi up thì up lại file tương ứng.</p>
+        <p className="small">Cài đặt chương trình (CT nền, CTTL, CTTB) trước khi up 5.1 và 2.2. File 2.2 lớn nên lưu CSV UTF-8 để đọc từng phần, nhanh và không bị đơ. Đổi cài đặt sau khi up thì up lại file tương ứng.</p>
       </section>
       <SaoLuuView />
     </div>
