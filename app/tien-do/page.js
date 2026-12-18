@@ -8,6 +8,7 @@ import { parse22 } from '../../lib/doc22';
 import { ChiPhiView, ThuongView, SaoLuuView } from '../../components/TienDoViews';
 import SuatCTView from '../../components/SuatCTView';
 import CTNenView from '../../components/CTNenView';
+import ShopSuaView from '../../components/ShopSuaView';
 
 const qty = n => Number(n || 0).toLocaleString('en-US');
 const thisMonth = () => new Date().toISOString().slice(0, 7);
@@ -18,7 +19,7 @@ const TABS = [
   ['shopsua', 'Shop sữa'], ['shopsi', 'Shop sỉ'], ['sampling', 'Sampling'],
   ['th', 'Thưởng NPP'],
 ];
-const SOON = { shopsua: 'Shop sữa', shopsi: 'Shop sỉ', sampling: 'Sampling' };
+const SOON = { shopsi: 'Shop sỉ', sampling: 'Sampling' };
 function stLabel(v) {
   if (!v) return ['Chưa up', 'var(--lav)'];
   const [a, b] = v.split('|');
@@ -98,7 +99,7 @@ function DataTab({ thang }) {
         <h2>Cảnh báo tính toán ({st?.warn?.length || 0})</h2>
         {!st?.warn?.length ? <p className="small">Không có cảnh báo.</p> :
           <ul className="errs" style={{ maxHeight: 260 }}>{st.warn.map(w => <li key={w}>{w}</li>)}</ul>}
-        <p className="small">Cài đặt chương trình (CT nền, CTTL, CTTB) trước khi up 5.1 và 2.2. File 2.2 lớn nên lưu CSV UTF-8 để đọc từng phần, nhanh và không bị đơ. Đổi cài đặt sau khi up thì up lại file tương ứng.</p>
+        <p className="small">Cài đặt chương trình (CT nền, CTTL, CTTB) trước khi up 5.1, 2.2, 7.2 và 5.4. File 2.2 lớn nên lưu CSV UTF-8 để đọc từng phần, nhanh và không bị đơ. Đổi cài đặt sau khi up thì up lại file tương ứng.</p>
       </section>
       <SaoLuuView />
     </div>
@@ -124,6 +125,7 @@ export default function Page() {
     {tab === 'cp' && <ChiPhiView thang={thang} />}
     {tab === 'suatct' && <SuatCTView thang={thang} />}
     {tab === 'ctnen' && <CTNenView thang={thang} />}
+    {tab === 'shopsua' && <ShopSuaView thang={thang} />}
     {SOON[tab] && <ComingSoon name={SOON[tab]} />}
     {tab === 'th' && <ThuongView thang={thang} />}
   </>;
