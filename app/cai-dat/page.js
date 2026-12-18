@@ -8,8 +8,8 @@ import BudgetGrid, { budgetCols, QG } from '../../components/BudgetGrid';
 const LOAI = ['CTKM', 'Ontop', 'CT nền', 'CTTL', 'CTTB', 'CT khác'];
 const OPS = ['>', '>=', '=', '<=', '<'];
 const DV_MUA = [['thung', 'thùng'], ['le', 'lẻ (hộp/túi/cây)'], ['loc', 'lốc'], ['vnd', 'VNĐ']];
-const DV_TANG = [['thung', 'thùng'], ['le', 'lẻ'], ['loc', 'lốc'], ['vnd', 'VNĐ'], ['pt', '%']];
-const DV_TANG_NEN = [['le', 'lẻ (gói/hộp/túi)'], ['thung', 'thùng'], ['loc', 'lốc']];
+const DV_QUA = [['thung', 'thùng'], ['le', 'lẻ (hộp/túi/cây)'], ['loc', 'lốc']];
+const DV_QUA_NEN = [['le', 'lẻ (gói/hộp/túi)'], ['thung', 'thùng'], ['loc', 'lốc']];
 const DVN = { thung: 'thùng', le: 'lẻ', loc: 'lốc', vnd: 'VNĐ', pt: '%' };
 const money = n => Math.round(Number(n || 0)).toLocaleString('de-DE');
 const isTL = l => l === 'CTTL' || l === 'CTTB';
@@ -27,21 +27,79 @@ function months(a, b) {
 function defaults(loai) {
   if (isTL(loai)) return { ds_op: '>=', ds_so: '', ds_dv: 'vnd', sp: [], thuong_kieu: 'tien', thuong_so: '',
     quy: { bat: false, tb3: true, muc: [{ nguong: '', kieu: 'tien', so: '' }] } };
-  return { mua_op: '>=', mua_so: '', mua_dv: 'thung', tang_so: '', tang_dv: loai === 'CT nền' ? 'le' : 'thung', sp: [], ten_loai: '' };
+  const dv = loai === 'CT nền' ? 'le' : 'thung';
+  return { mua_op: '>=', mua_so: '', mua_dv: dv, sp: [], ten_loai: '',
+    tang_loai: 'hang', tang_so: '', tang_dv: dv, qua: [{ sp: '', so: '', dv }] };
 }
+
+// Nâng quy định cũ (chưa có dòng hàng tặng) lên cấu trúc mới
+function upgrade(q, loai) {
+  const o = { ...defaults(loai), ...(q || {}) };
+  if (isTL(loai)) return o;
+  if (loai === 'CT nền') o.tang_loai = 'hang';
+  if (!o.tang_loai) o.tang_loai = (o.tang_dv === 'vnd' || o.tang_dv === 'pt') ? o.tang_dv : 'hang';
+  if (o.tang_loai === 'hang' && !(o.qua && o.qua.length)) {
+    const dv = ['thung', 'le', 'loc'].includes(o.tang_dv) ? o.tang_dv : (loai === 'CT nền' ? 'le' : 'thung');
+    o.qua = [{ sp: (o.sp || []).length === 1 ? o.sp[0] : '', so: o.tang_so || '', dv }];
+  }
+  return o;
+}
+
+// Chuẩn bị quy định để lưu: bỏ dòng tặng trống, giữ tang_so/tang_dv theo dòng đầu (để các phần tính cũ vẫn chạy)
+function packQuy(q, loai) {
+  if (isTL(loai)) return q;
+  const o = { ...q };
+  const lt = loai === 'CT nền' ? 'hang' : (o.tang_loai || 'hang');
+  o.tang_loai = lt;
+  if (lt === 'hang') {
+    const qua = (o.qua || []).filter(x => String(x.sp).trim() || x.so !== '')
+      .map(x => ({ sp: String(x.sp).trim(), so: Number(x.so), dv: x.dv }));
+    o.qua = qua;
+    o.tang_so = qua[0] ? qua[0].so : '';
+    o.tang_dv = qua[0] ? qua[0].dv : (loai === 'CT nền' ? 'le' : 'thung');
+  } else {
+    o.qua = [];
+    o.tang_dv = lt;
+  }
+  return o;
+}
+
+function checkQua(q, loai, codes) {
+  if (isTL(loai)) return '';
+  const lt = loai === 'CT nền' ? 'hang' : (q.tang_loai || 'hang');
+  if (lt !== 'hang') return Number(q.tang_so) > 0 ? '' : 'Chưa nhập số tiền hoặc % tặng.';
+  const rows = (q.qua || []).filter(x => String(x.sp).trim() || x.so !== '');
+  if (!rows.length) return 'Chưa có hàng tặng. Hãy thêm ít nhất một dòng sản phẩm tặng.';
+  for (const x of rows) {
+    if (!String(x.sp).trim() || !(Number(x.so) > 0)) return 'Mỗi dòng hàng tặng cần có mã sản phẩm và số lượng lớn hơn 0.';
+    if (codes.size && !codes.has(String(x.sp).trim())) return 'Mã sản phẩm tặng "' + x.sp + '" không có trong danh mục sản phẩm đã up.';
+  }
+  return '';
+}
+
 const reward = (k, s) => k === 'pt' ? s + '% doanh số' : money(s) + ' VNĐ';
+
+function giftText(q) {
+  const lt = q.tang_loai || (q.tang_dv === 'vnd' || q.tang_dv === 'pt' ? q.tang_dv : 'hang');
+  if (lt === 'vnd') return money(q.tang_so) + ' VNĐ';
+  if (lt === 'pt') return money(q.tang_so) + '%';
+  const rows = (q.qua || []).filter(x => x.sp);
+  if (rows.length) return rows.map(x => money(x.so) + ' ' + DVN[x.dv] + ' ' + x.sp).join(' + ');
+  return money(q.tang_so) + ' ' + DVN[q.tang_dv];
+}
 
 function summary(c) {
   const q = c.quy_dinh || {};
-  const sp = (q.sp || []).length + ' SP';
+  const sp = (q.sp || []).length;
   const tg = q.tu_ngay || q.den_ngay ? '. Áp dụng ' + (dLabel(q.tu_ngay) || '…') + ' - ' + (dLabel(q.den_ngay) || '…') : '';
   if (isTL(c.phan_loai)) {
-    let s = 'Doanh số ' + q.ds_op + ' ' + money(q.ds_so) + ' ' + DVN[q.ds_dv] + ', thưởng ' + reward(q.thuong_kieu, q.thuong_so) + ', ' + sp;
+    let s = 'Doanh số ' + q.ds_op + ' ' + money(q.ds_so) + ' ' + DVN[q.ds_dv] + ', thưởng ' + reward(q.thuong_kieu, q.thuong_so) + ', ' + sp + ' SP';
     if (c.phan_loai === 'CTTB') s = 'Đạt trưng bày và ' + s.toLowerCase();
     if (q.quy && q.quy.bat) s += '. Có thưởng quý ' + q.quy.muc.length + ' mức';
     return s + tg;
   }
-  const s = 'Mua ' + q.mua_op + ' ' + money(q.mua_so) + ' ' + DVN[q.mua_dv] + ' tặng ' + money(q.tang_so) + ' ' + DVN[q.tang_dv] + ', ' + sp;
+  const mua = sp ? (sp <= 3 ? ' (' + q.sp.join(', ') + ')' : ' (' + sp + ' SP)') : '';
+  const s = 'Mua ' + q.mua_op + ' ' + money(q.mua_so) + ' ' + DVN[q.mua_dv] + mua + ' tặng ' + giftText(q);
   return (c.phan_loai === 'CT nền' ? s + '. Tính theo dòng "Hàng KM" của file 5.1' : s) + tg;
 }
 
@@ -71,6 +129,47 @@ function SpPicker({ all, value, onChange }) {
   );
 }
 
+// Quy định hàng tặng: tặng hàng (nhiều sản phẩm), tặng tiền hoặc giảm %
+function GiftEditor({ q, setMany, setQ, cat, nen }) {
+  const lt = nen ? 'hang' : (q.tang_loai || 'hang');
+  const dvs = nen ? DV_QUA_NEN : DV_QUA;
+  const dvDefault = nen ? 'le' : 'thung';
+  const names = {};
+  cat.forEach(p => { names[String(p.ma_sp)] = p.ten_sp; });
+  const lines = q.qua && q.qua.length ? q.qua : [];
+  const upd = (i, k, v) => setQ('qua', lines.map((x, j) => j === i ? { ...x, [k]: v } : x));
+  const pickKind = k => setMany({
+    tang_loai: k,
+    tang_dv: k === 'hang' ? (lines[0] ? lines[0].dv : dvDefault) : k,
+    ...(k === 'hang' && !lines.length ? { qua: [{ sp: '', so: '', dv: dvDefault }] } : {}),
+  });
+  return <div style={{ marginBottom: 12 }}>
+    {!nen && <div className="line">Hình thức tặng:
+      {[['hang', 'Tặng hàng'], ['vnd', 'Tặng tiền (VNĐ)'], ['pt', 'Giảm theo %']].map(([k, l]) =>
+        <label key={k}><input type="radio" checked={lt === k} onChange={() => pickKind(k)} /> {l}</label>)}
+    </div>}
+
+    {lt === 'hang' ? <>
+      <datalist id="dl-sp">{cat.slice(0, 3000).map(p => <option key={p.ma_sp} value={p.ma_sp} label={p.ten_sp} />)}</datalist>
+      <p className="small" style={{ margin: '0 0 8px' }}>Hàng tặng: mỗi dòng là một sản phẩm tặng kèm. Ví dụ "mua 40 thùng C tặng 1 thùng D và 1 thùng E" thì thêm 2 dòng (D, 1, thùng) và (E, 1, thùng).</p>
+      {lines.map((x, i) => {
+        const nm = names[String(x.sp).trim()];
+        return <div key={i} style={{ marginBottom: 8 }}>
+          <div className="line" style={{ marginBottom: 2 }}>Tặng
+            <input type="text" list="dl-sp" placeholder="Mã sản phẩm" value={x.sp} onChange={e => upd(i, 'sp', e.target.value)} style={{ width: 160 }} />
+            <input type="number" placeholder="Số lượng" value={x.so} onChange={e => upd(i, 'so', e.target.value)} />
+            <Sel value={x.dv} onChange={v => upd(i, 'dv', v)} opts={dvs} />
+            {lines.length > 1 && <button type="button" className="link" onClick={() => setQ('qua', lines.filter((_, j) => j !== i))}>Xóa</button>}
+          </div>
+          {x.sp && <div className="small">{nm ? nm : (cat.length ? 'Mã này không có trong danh mục sản phẩm đã up' : '')}</div>}
+        </div>;
+      })}
+      <button type="button" className="btn ghost" onClick={() => setQ('qua', [...lines, { sp: '', so: '', dv: dvDefault }])}>Thêm sản phẩm tặng</button>
+    </> : <div className="line">Tặng
+      <input type="number" value={q.tang_so} onChange={e => setQ('tang_so', e.target.value)} /> {lt === 'vnd' ? 'VNĐ' : '% (trên giá trị mua)'}</div>}
+  </div>;
+}
+
 export default function Page() {
   const [list, setList] = useState([]);
   const [pending, setPending] = useState([]);
@@ -97,9 +196,11 @@ export default function Page() {
   tbs.forEach(t => t.ma_ct.forEach(m => { ownerId[m] = t.id; ownerNo[m] = t.so_tb; }));
   const gocTb = tbs.filter(t => !t.goc_id && !t.an).sort((a, b) => a.tao_luc < b.tao_luc ? 1 : -1);
   const chosenTb = tbs.find(t => t.id === nt.tb_id);
+  const catCodes = new Set(cat.map(p => String(p.ma_sp)));
 
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
   const setQ = (k, v) => setF(p => ({ ...p, quy_dinh: { ...p.quy_dinh, [k]: v } }));
+  const setQs = obj => setF(p => ({ ...p, quy_dinh: { ...p.quy_dinh, ...obj } }));
   const setQuy = (k, v) => setQ('quy', { ...f.quy_dinh.quy, [k]: v });
   const setMuc = (i, k, v) => setQuy('muc', f.quy_dinh.quy.muc.map((m, j) => j === i ? { ...m, [k]: v } : m));
   const setNt = (k, v) => setNtState(p => ({ ...p, [k]: v }));
@@ -109,7 +210,7 @@ export default function Page() {
 
   // Sửa mã CT: nạp luôn ngân sách đã nhập của mã CT này
   async function edit(c) {
-    setF({ ...c, quy_dinh: { tu_ngay: '', den_ngay: '', ...defaults(c.phan_loai), ...c.quy_dinh } });
+    setF({ ...c, quy_dinh: { tu_ngay: '', den_ngay: '', ...upgrade(c.quy_dinh, c.phan_loai) } });
     setEditing(true); setMsg(''); setNote(''); window.scrollTo(0, 0);
     const tbId = ownerId[c.ma_ct] || '';
     const base = { ...NT0, mode: tbId ? 'co' : 'khong', tb_id: tbId, loaded: !tbId };
@@ -148,6 +249,8 @@ export default function Page() {
   async function save() {
     if (!f.ma_ct.trim() || !f.phan_loai || !f.cach_tinh) return setMsg('Cần nhập mã CT, chọn phân loại và cách tính.');
     if (badRange) return setMsg('Thời gian áp dụng không hợp lệ: "đến ngày" phải sau hoặc bằng "từ ngày".');
+    const errQua = f.cach_tinh === 'tay' ? '' : checkQua(f.quy_dinh, f.phan_loai, catCodes);
+    if (errQua) return setMsg(errQua);
     if (nt.mode === 'co' && !nt.tb_id) return setMsg('Hãy chọn thông báo, hoặc chọn "Tạo thông báo mới" / "Chưa gán".');
     if (nt.mode === 'moi' && (!nt.so_tb.trim() || !nt.ten.trim())) return setMsg('Thông báo mới cần có số TB và tên.');
     if (nt.mode === 'moi' && (!tu || !den)) return setMsg('Tạo thông báo mới cần điền Thời gian áp dụng (từ ngày, đến ngày) ở phía trên.');
@@ -166,7 +269,7 @@ export default function Page() {
     setBusy(true); setMsg('');
     let saved = false;
     try {
-      await api('caidat.save', { ...f, ma_ct: ma, isNew: !editing });
+      await api('caidat.save', { ...f, quy_dinh: packQuy(f.quy_dinh, f.phan_loai), ma_ct: ma, isNew: !editing });
       saved = true;
       let tbId = nt.tb_id;
       if (nt.mode === 'moi') {
@@ -201,7 +304,7 @@ export default function Page() {
     <>
       <div className="hero" style={{ background: 'var(--peach)' }}>
         <h1>Cài đặt chương trình</h1>
-        <p>Cài mã CT, quy định, thời gian áp dụng, thông báo và ngân sách riêng của mã CT trong một lần.</p>
+        <p>Cài mã CT, quy định mua và tặng, thời gian áp dụng, thông báo và ngân sách riêng của mã CT trong một lần.</p>
       </div>
 
       {pending.length > 0 && <>
@@ -237,10 +340,10 @@ export default function Page() {
             {f.phan_loai === 'CT khác' && <label className="f"><span>Tên loại</span><input type="text" value={q.ten_loai} onChange={e => setQ('ten_loai', e.target.value)} /></label>}
             <div className="line">Mua <Sel value={q.mua_op} onChange={v => setQ('mua_op', v)} opts={OPS} />
               <input type="number" value={q.mua_so} onChange={e => setQ('mua_so', e.target.value)} /><Sel value={q.mua_dv} onChange={v => setQ('mua_dv', v)} opts={DV_MUA} /></div>
-            <div className="line">Tặng <input type="number" value={q.tang_so} onChange={e => setQ('tang_so', e.target.value)} />
-              <Sel value={q.tang_dv} onChange={v => setQ('tang_dv', v)} opts={nen ? DV_TANG_NEN : DV_TANG} /></div>
-            <p className="small" style={{ margin: '0 0 8px' }}>Sản phẩm áp dụng{nen ? ' (sản phẩm được tặng / tính giá)' : ''}:</p>
+            <p className="small" style={{ margin: '0 0 8px' }}>Sản phẩm mua (danh mục áp dụng):</p>
             <SpPicker all={cat} value={q.sp || []} onChange={v => setQ('sp', v)} />
+            <div style={{ height: 12 }} />
+            <GiftEditor q={q} setMany={setQs} setQ={setQ} cat={cat} nen={nen} />
           </div>}
 
           {ready && isTL(f.phan_loai) && <div className="rule">
