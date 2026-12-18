@@ -25,6 +25,20 @@ export default function CTNenView({ thang }) {
     api('tiendo.ctnen', { thang }).then(setD).catch(e => setErr(e.message));
   }, [thang]);
 
+  // Lùi một cấp: đơn -> NPP -> vùng -> CT (đang ở cấp CT thì đóng cửa sổ)
+  const back = () => setModal(m => !m ? m
+    : m.npp ? { ...m, npp: null, orders: null, err: '' }
+    : m.vung ? { ...m, vung: null }
+    : null);
+
+  // Phím Esc = quay lại một bước
+  useEffect(() => {
+    if (!modal) return;
+    const onKey = e => { if (e.key === 'Escape') back(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [!!modal]);
+
   const nameOf = c => c.ten || c.ma_ct;
   const list = useMemo(() => (d?.list || []).filter(c => !q || [c.ma_ct, c.ten].some(x => low(x).includes(low(q)))), [d, q]);
   const tot = list.reduce((t, c) => ({ don: t.don + c.don, sl: t.sl + c.sl, cp: t.cp + c.cp, ns: t.ns + c.ns }), { don: 0, sl: 0, cp: 0, ns: 0 });
@@ -100,6 +114,8 @@ export default function CTNenView({ thang }) {
     }
   }
 
+  const backText = modal && modal.npp ? '← Về danh sách NPP' : modal && modal.vung ? '← Về danh sách vùng' : '';
+
   return <>
     {d.warn.length > 0 && <div className="msg">{d.warn.map(w => <div key={w}>{w}</div>)}</div>}
     {!d.list.length ? <p className="small">Chưa có mã CT nền. Hãy cài đặt mã CT phân loại "CT nền", rồi up file 5.1 ở tab Dữ liệu tháng.</p> : <>
@@ -130,8 +146,14 @@ export default function CTNenView({ thang }) {
     {modal && <div style={{ position: 'fixed', inset: 0, background: '#2E2A4733', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', padding: '40px 16px', overflow: 'auto', zIndex: 20 }}
       onClick={() => setModal(null)}>
       <div className="panel" style={{ width: '100%', maxWidth: 900 }} onClick={e => e.stopPropagation()}>
-        <div className="row" style={{ justifyContent: 'space-between' }}><h2>Chi tiết: {nameOf(modal.c)}</h2>
-          <button className="btn ghost" onClick={() => setModal(null)}>Đóng</button></div>
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <div className="row" style={{ alignItems: 'center' }}>
+            {backText && <button className="btn" onClick={back}>{backText}</button>}
+            <h2 style={{ margin: 0 }}>Chi tiết: {nameOf(modal.c)}</h2>
+          </div>
+          <button className="btn ghost" onClick={() => setModal(null)}>Đóng</button>
+        </div>
+        <p className="small" style={{ margin: '6px 0 10px' }}>Bấm Esc để quay lại một bước.</p>
         {detail}
       </div>
     </div>}
