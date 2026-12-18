@@ -6,15 +6,29 @@ import { api } from '../../lib/api';
 import { FILES, parseMonthly, sendTable } from '../../lib/monthly';
 import { ChiPhiView, ThuongView, SaoLuuView } from '../../components/TienDoViews';
 import SuatCTView from '../../components/SuatCTView';
+import CTNenView from '../../components/CTNenView';
 
 const qty = n => Number(n || 0).toLocaleString('en-US');
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 const mLabel = m => m.split('-').reverse().join('/');
-const TABS = [['dl', 'Dữ liệu tháng'], ['cp', 'Chi phí và ngân sách'], ['suatct', 'Theo dõi suất CT'], ['th', 'Thưởng NPP']];
+const TABS = [
+  ['dl', 'Dữ liệu tháng'], ['cp', 'Chi phí và ngân sách'],
+  ['suatct', 'Theo dõi Ontop'], ['ctnen', 'Theo dõi CT nền'],
+  ['shopsua', 'Shop sữa'], ['shopsi', 'Shop sỉ'], ['sampling', 'Sampling'],
+  ['th', 'Thưởng NPP'],
+];
+const SOON = { shopsua: 'Shop sữa', shopsi: 'Shop sỉ', sampling: 'Sampling' };
 function stLabel(v) {
   if (!v) return ['Chưa up', 'var(--lav)'];
   const [a, b] = v.split('|');
   return a === 'xong' ? ['Đã up ' + qty(b) + ' dòng (đã gộp)', 'var(--mint)'] : ['Đang dở, hãy up lại', 'var(--butter)'];
+}
+
+function ComingSoon({ name }) {
+  return <section className="panel">
+    <h2>Theo dõi {name}</h2>
+    <p className="small">Chưa cài đặt quy tắc theo dõi cho {name}. Khi chốt quy tắc, mục này sẽ được bổ sung.</p>
+  </section>;
 }
 
 function DataTab({ thang }) {
@@ -94,7 +108,7 @@ export default function Page() {
     </div>
     <div className="row" style={{ alignItems: 'center', marginBottom: 18 }}>
       <label className="field">Tháng <input type="month" value={thang} onChange={e => setThang(e.target.value)} /></label>
-      <div className="row" style={{ background: '#fff', border: '1px solid var(--line)', borderRadius: 12, padding: 4 }}>
+      <div className="row" style={{ background: '#fff', border: '1px solid var(--line)', borderRadius: 12, padding: 4, flexWrap: 'wrap' }}>
         {TABS.map(([k, l]) => <button key={k} className={'btn' + (tab === k ? '' : ' ghost')}
           style={tab === k ? {} : { background: 'transparent' }} onClick={() => setTab(k)}>{l}</button>)}
       </div>
@@ -102,6 +116,8 @@ export default function Page() {
     {tab === 'dl' && <DataTab thang={thang} />}
     {tab === 'cp' && <ChiPhiView thang={thang} />}
     {tab === 'suatct' && <SuatCTView thang={thang} />}
+    {tab === 'ctnen' && <CTNenView thang={thang} />}
+    {SOON[tab] && <ComingSoon name={SOON[tab]} />}
     {tab === 'th' && <ThuongView thang={thang} />}
   </>;
 }
