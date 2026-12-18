@@ -24,7 +24,16 @@ function status(t) {
 }
 const pctOf = t => t.ngan_sach > 0 ? (t.chi_phi_tay + t.chi_phi_ht) / t.ngan_sach : null;
 const barColor = p => p >= 1 ? '#F2A7B5' : p >= 0.8 ? '#F5D77A' : '#9ED9BF';
-const EMPTY = { id: '', so_tb: '', ten: '', noi_dung: '', hinh_thuc: '', tu_ngay: '', den_ngay: '', goc_id: '', maStr: '', mode: 'vnd', chuan: '', cells: {}, gts: {}, scope: 'mien', sel: null };
+const EMPTY = { id: '', so_tb: '', ten: '', noi_dung: '', hinh_thuc: '', tu_ngay: '', den_ngay: '', goc_id: '', maStr: '', mode: 'vnd', ct: '', cells: {}, gts: {}, scope: 'mien', sel: null, all: [], legacy: [] };
+
+// Dựng lại ô nhập ngân sách từ các dòng đã lưu của một mã CT
+function fromRows(rows) {
+  const cells = {}; let mode = 'vnd';
+  rows.forEach(n => { if (n.so_suat !== '') mode = 'suat'; cells[n.thang + '|' + n.mien] = n.so_suat !== '' ? n.so_suat : n.so_tien; });
+  const scope = rows.some(n => n.mien === QG) ? 'qg' : 'mien';
+  const used = [...new Set(rows.map(n => n.mien))].filter(x => x !== QG);
+  return { cells, mode, scope, sel: scope === 'mien' && used.length ? used : null };
+}
 
 function Bar({ p }) {
   if (p == null) return null;
@@ -46,56 +55,84 @@ function TBForm({ init, goc, miens, onDone, onClose }) {
   const [f, setF] = useState(init);
   const [msg, setMsg] = useState('');
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
-  const codes = (goc ? goc.ma_ct : f.maStr.split(/[,\s;]+/)).map(s => s.trim()).filter(Boolean);
-  const ms = months(f.tu_ngay.slice(0, 7), f.den_ngay.slice(0, 7));
+  const adj = !!goc; // thông báo điều chỉnh
+  const codes = f.maStr.split(/[,\s;]+/).map(s => s.trim()).filter(Boolean);
+  const ms = adj ? months(f.tu_ngay.slice(0, 7), f.den_ngay.slice(0, 7)) : [];
   const cols = budgetCols(f.scope, f.sel, miens);
   const cell = (m, c) => f.cells[m + '|' + c] || '';
+  const ctList = adj ? (goc.ma_ct.includes(f.ct) || !f.ct ? goc.ma_ct : [...goc.ma_ct, f.ct]) : [];
 
   useEffect(() => {
-    if (f.mode !== 'suat' || !f.chuan || !ms.length) return;
-    api('ngansach.suat', { ma_ct: f.chuan, months: ms }).then(g => {
+    if (!adj || f.mode !== 'suat' || !f.ct || !ms.length) return;
+    api('ngansach.suat', { ma_ct: f.ct, months: ms }).then(g => {
       set('gts', g);
-      setMsg(Object.values(g).some(v => v == null) ? 'Mã CT này tặng hoặc thưởng theo %, không quy đổi được. Hãy nhập VNĐ.' : '');
+      setMsg(Object.values(g).some(v => v == null) ? 'Mã CT này tặng hoặc thưởng theo %, không quy đổi được số suất. Hãy nhập VNĐ.' : '');
     }).catch(e => setMsg(e.message));
-  }, [f.mode, f.chuan, f.tu_ngay, f.den_ngay]);
+  }, [f.mode, f.ct, f.tu_ngay, f.den_ngay]);
+
+  // Đổi mã CT của khoản điều chỉnh: nạp lại số đã lưu của mã CT đó
+  function pickCt(v) {
+    const rows = f.all.filter(n => n.ma_ct === v);
+    const r = fromRows(rows);
+    setF(p => ({ ...p, ct: v, cells: r.cells, mode: rows.length ? r.mode : p.mode, scope: rows.length ? r.scope : p.scope, sel: rows.length ? r.sel : p.sel, gts: {} }));
+  }
 
   async function save() {
-    const ngansach = [];
-    ms.forEach(m => cols.forEach(c => {
-      const v = cell(m, c); if (v === '') return;
-      ngansach.push(f.mode === 'vnd'
-        ? { thang: m, mien: c, so_tien: Number(v), so_suat: '', gia_tri_suat: '', ma_ct_chuan: '' }
-        : { thang: m, mien: c, so_tien: Math.round(Number(v) * (f.gts[m] || 0)), so_suat: Number(v), gia_tri_suat: f.gts[m] || 0, ma_ct_chuan: f.chuan });
-    }));
+    if (!f.so_tb.trim() || !f.ten.trim() || !f.tu_ngay || !f.den_ngay) return setMsg('Cần có số thông báo, tên và thời gian chạy.');
+    const rows = [];
+    if (adj) {
+      ms.forEach(m => cols.forEach(c => {
+        const v = cell(m, c); if (v === '') return;
+        rows.push(f.mode === 'vnd'
+          ? { thang: m, mien: c, so_tien: Number(v), so_suat: '', gia_tri_suat: '', ma_ct_chuan: '' }
+          : { thang: m, mien: c, so_tien: Math.round(Number(v) * (f.gts[m] || 0)), so_suat: Number(v), gia_tri_suat: f.gts[m] || 0, ma_ct_chuan: f.ct });
+      }));
+      if (rows.length && !f.ct) return setMsg('Hãy chọn mã CT mà khoản điều chỉnh này thuộc về.');
+      if (f.mode === 'suat' && ms.some(m => cols.some(c => cell(m, c) !== '') && f.gts[m] == null))
+        return setMsg('Chưa quy đổi được số suất sang VNĐ cho mã CT này. Hãy nhập VNĐ.');
+    }
     const tb = { id: f.id, so_tb: f.so_tb.trim(), ten: f.ten, noi_dung: f.noi_dung, hinh_thuc: f.hinh_thuc, tu_ngay: f.tu_ngay, den_ngay: f.den_ngay, goc_id: f.goc_id };
-    try { await api('thongbao.save', { tb, ma_ct: goc ? [] : codes, ngansach }); onDone(); }
-    catch (e) { setMsg('Lỗi: ' + e.message); }
+    try {
+      // Gửi lại các dòng ngân sách chung cũ (không thuộc mã CT nào) để không bị mất
+      const id = await api('thongbao.save', { tb, ma_ct: adj ? [] : codes, ngansach: f.legacy });
+      if (adj && f.ct) await api('ngansach.setct', { tb_id: id, ma_ct: f.ct, rows });
+      onDone();
+    } catch (e) { setMsg('Lỗi: ' + e.message); }
   }
 
   return <>
     {msg && <div className="msg">{msg}</div>}
-    {goc && <p className="small">Điều chỉnh cho thông báo {goc.so_tb}. Ngân sách nhập ở đây được cộng vào thông báo gốc, nhập số âm để giảm.</p>}
     <div className="f2">
       <label className="f"><span>Số thông báo</span><input type="text" value={f.so_tb} onChange={e => set('so_tb', e.target.value)} /></label>
       <label className="f"><span>Tên chương trình</span><input type="text" value={f.ten} onChange={e => set('ten', e.target.value)} /></label>
       <label className="f"><span>Hình thức khuyến mãi</span><input type="text" value={f.hinh_thuc} onChange={e => set('hinh_thuc', e.target.value)} /></label>
-      {!goc && <label className="f"><span>Mã CT (cách nhau bằng dấu phẩy)</span><input type="text" value={f.maStr} onChange={e => set('maStr', e.target.value)} /></label>}
+      {!adj && <label className="f"><span>Mã CT (cách nhau bằng dấu phẩy)</span><input type="text" value={f.maStr} onChange={e => set('maStr', e.target.value)} /></label>}
       <label className="f"><span>Từ ngày</span><input type="date" value={f.tu_ngay} onChange={e => set('tu_ngay', e.target.value)} /></label>
       <label className="f"><span>Đến ngày</span><input type="date" value={f.den_ngay} onChange={e => set('den_ngay', e.target.value)} /></label>
     </div>
     <label className="f"><span>Nội dung cơ bản</span><textarea rows={2} value={f.noi_dung} onChange={e => set('noi_dung', e.target.value)} style={{ font: 'inherit', padding: 8, border: '1px solid var(--line)', borderRadius: 10 }} /></label>
 
-    <div className="rule">
-      <h3>Ngân sách A&P theo tháng</h3>
-      <div className="line">Cách nhập:
+    {!adj && <div className="rule">
+      <h3>Ngân sách</h3>
+      <p className="small">Thông báo không nhập ngân sách riêng. Ngân sách của thông báo là <b>tổng ngân sách của các mã CT</b> nằm trong nó. Muốn nhập hoặc sửa ngân sách, vào <Link href="/cai-dat" style={{ color: 'var(--violet)' }}>Cài đặt chương trình</Link> và sửa từng mã CT. Muốn điều chỉnh tăng hoặc giảm ngân sách sau khi thông báo đã chạy thì bấm "Điều chỉnh" ở dòng thông báo.</p>
+      {f.legacy.length > 0 && <p className="small">Thông báo này còn ngân sách nhập cũ ở cấp thông báo ({f.legacy.length} dòng). Số này vẫn được giữ và hiện thành dòng "(chung)" ở tab theo dõi.</p>}
+    </div>}
+
+    {adj && <div className="rule">
+      <h3>Điều chỉnh ngân sách cho thông báo {goc.so_tb}</h3>
+      <p className="small">Số nhập ở đây được cộng vào ngân sách của mã CT đã chọn (nhập số âm để giảm).</p>
+      {goc.ma_ct.length === 0 && <div className="msg">Thông báo gốc chưa có mã CT nào, chưa thể điều chỉnh ngân sách.</div>}
+      <div className="line">Mã CT được điều chỉnh:
+        <select value={f.ct} onChange={e => pickCt(e.target.value)}>
+          <option value="">Chọn mã CT</option>{ctList.map(c => <option key={c} value={c}>{c}</option>)}</select>
         <label><input type="radio" checked={f.mode === 'vnd'} onChange={() => set('mode', 'vnd')} /> Nhập VNĐ</label>
         <label><input type="radio" checked={f.mode === 'suat'} onChange={() => set('mode', 'suat')} /> Nhập số suất</label>
-        {f.mode === 'suat' && <select value={f.chuan} onChange={e => set('chuan', e.target.value)}>
-          <option value="">Chọn mã CT chuẩn quy đổi</option>{codes.map(c => <option key={c}>{c}</option>)}</select>}
       </div>
+      {f.legacy.length > 0 && <p className="small">Còn {f.legacy.length} dòng ngân sách nhập cũ chưa gắn mã CT, vẫn được giữ nguyên.</p>}
       <BudgetGrid ms={ms} miens={miens} scope={f.scope} setScope={v => set('scope', v)} sel={f.sel} setSel={v => set('sel', v)}
         mode={f.mode} cells={f.cells} setCells={v => set('cells', v)} gts={f.gts} />
-    </div>
+    </div>}
+
     <div className="row"><button className="btn" onClick={save}>Lưu thông báo</button><button className="btn ghost" onClick={onClose}>Hủy</button></div>
   </>;
 }
@@ -170,14 +207,19 @@ export default function ThongBaoPage() {
   const done = () => { setModal(null); load(); };
 
   async function openEdit(t, goc) {
-    if (!t) return setModal({ kind: 'tb', init: goc ? { ...EMPTY, goc_id: goc.id, tu_ngay: goc.tu_ngay, den_ngay: goc.den_ngay } : EMPTY, goc });
+    if (!t) {
+      const init = goc ? { ...EMPTY, goc_id: goc.id, tu_ngay: goc.tu_ngay, den_ngay: goc.den_ngay } : EMPTY;
+      return setModal({ kind: 'tb', init, goc });
+    }
     const d = await api('thongbao.get', { id: t.id });
-    const cells = {}; let mode = 'vnd', chuan = '';
-    d.ngansach.forEach(n => { if (n.so_suat !== '') { mode = 'suat'; chuan = n.ma_ct_chuan; } cells[n.thang + '|' + n.mien] = n.so_suat !== '' ? n.so_suat : n.so_tien; });
-    // Nhận phạm vi đã lưu: có dòng "Toàn quốc" thì mở ở chế độ toàn quốc; nếu không thì chỉ hiện các miền đã có số
-    const scope = d.ngansach.some(n => n.mien === QG) ? 'qg' : 'mien';
-    const used = [...new Set(d.ngansach.map(n => n.mien))].filter(x => x !== QG);
-    setModal({ kind: 'tb', goc, init: { ...EMPTY, ...d.tb, maStr: d.ma_ct.join(', '), mode, chuan, cells, scope, sel: scope === 'mien' && used.length ? used : null } });
+    const all = d.ngansach || [];
+    // Dòng ngân sách chung cũ (chưa gắn mã CT): giữ lại để không bị mất khi lưu
+    const legacy = all.filter(n => !n.ma_ct).map(n => { const o = { ...n }; delete o.tb_id; delete o.ma_ct; return o; });
+    const ctRows = all.filter(n => n.ma_ct);
+    const ct = ctRows.length ? ctRows[0].ma_ct : '';
+    const r = fromRows(ctRows.filter(n => n.ma_ct === ct));
+    setModal({ kind: 'tb', goc, init: { ...EMPTY, ...d.tb, maStr: d.ma_ct.join(', '), ct, all: ctRows, legacy,
+      cells: r.cells, mode: ctRows.length ? r.mode : 'vnd', scope: ctRows.length ? r.scope : 'mien', sel: ctRows.length ? r.sel : null } });
   }
   async function hide(t) { await api('thongbao.hide', { id: t.id, an: !t.an }); load(); }
   async function assign() {
@@ -220,7 +262,7 @@ export default function ThongBaoPage() {
   return <>
     <div className="hero" style={{ background: 'var(--peach)' }}>
       <h1>Thông báo, ngân sách, vùng miền</h1>
-      <p>Tạo thông báo, nhập ngân sách toàn quốc hoặc theo miền, gán mã CT, nhập chi phí tay và quản lý PDF.</p>
+      <p>Tạo thông báo, gán mã CT, điều chỉnh ngân sách, nhập chi phí tay và quản lý PDF. Ngân sách nhập theo từng mã CT ở Cài đặt chương trình; ngân sách thông báo là tổng các mã CT.</p>
     </div>
     {err && <div className="msg">Chưa kết nối được dữ liệu: {err}</div>}
     <div className="grid">
@@ -243,7 +285,7 @@ export default function ThongBaoPage() {
         </select>
         <button className="btn" onClick={assign}>Gán</button>
       </div>
-      <p className="small">Mỗi mã CT chỉ thuộc một thông báo. Gán lại sẽ chuyển mã CT sang thông báo mới. Muốn thêm mã CT chưa cài đặt thì nhập ở ô Mã CT khi sửa thông báo.</p>
+      <p className="small">Mỗi mã CT chỉ thuộc một thông báo. Gán lại sẽ chuyển mã CT (cùng ngân sách của nó) sang thông báo mới.</p>
     </section>
 
     <div className="row" style={{ marginBottom: 14, alignItems: 'center' }}>
@@ -253,7 +295,7 @@ export default function ThongBaoPage() {
       <label className="small"><input type="checkbox" checked={showHidden} onChange={e => setShowHidden(e.target.checked)} /> Hiện chương trình đã ẩn</label>
     </div>
     <div style={{ overflowX: 'auto' }}><table>
-      <thead><tr><th>Số TB</th><th>Chương trình</th><th>Hình thức</th><th>Thời gian</th><th>Mã CT</th><th>Ngân sách</th><th>Chi phí</th><th>Tiến độ</th><th>PDF</th><th /></tr></thead>
+      <thead><tr><th>Số TB</th><th>Chương trình</th><th>Hình thức</th><th>Thời gian</th><th>Mã CT</th><th>Ngân sách (tổng các mã CT)</th><th>Chi phí</th><th>Tiến độ</th><th>PDF</th><th /></tr></thead>
       <tbody>
         {shown.length === 0 && <tr><td colSpan={10} className="small">Chưa có thông báo nào. Bấm “Thêm thông báo” để bắt đầu.</td></tr>}
         {shown.map(t => [<Row key={t.id} t={t} />,
