@@ -26,6 +26,7 @@ function months(a, b) {
 
 function defaults(loai) {
   if (isTL(loai)) return { ds_op: '>=', ds_so: '', ds_dv: 'vnd', sp: [], thuong_kieu: 'tien', thuong_so: '',
+    ...(loai === 'CTTB' ? { co_cttl: false, cttl: [] } : {}),
     quy: { bat: false, tb3: true, muc: [{ nguong: '', kieu: 'tien', so: '' }] } };
   const dv = loai === 'CT nền' ? 'le' : 'thung';
   return { mua_op: '>=', mua_so: '', mua_dv: dv, sp: [], ten_loai: '',
@@ -94,7 +95,10 @@ function summary(c) {
   const tg = q.tu_ngay || q.den_ngay ? '. Áp dụng ' + (dLabel(q.tu_ngay) || '…') + ' - ' + (dLabel(q.den_ngay) || '…') : '';
   if (isTL(c.phan_loai)) {
     let s = 'Doanh số ' + q.ds_op + ' ' + money(q.ds_so) + ' ' + DVN[q.ds_dv] + ', thưởng ' + reward(q.thuong_kieu, q.thuong_so) + ', ' + sp + ' SP';
-    if (c.phan_loai === 'CTTB') s = 'Đạt trưng bày và ' + s.toLowerCase();
+    if (c.phan_loai === 'CTTB') {
+      const dau = q.co_cttl ? 'Khách trong 5.4 của CTTL ' + ((q.cttl || []).join(', ') || '…') + ' (phải có ở 7.2), đạt trưng bày và ' : 'Khách ở 7.2 đạt trưng bày và ';
+      s = dau + s.charAt(0).toLowerCase() + s.slice(1);
+    }
     if (q.quy && q.quy.bat) s += '. Có thưởng quý ' + q.quy.muc.length + ' mức';
     return s + tg;
   }
@@ -127,6 +131,22 @@ function SpPicker({ all, value, onChange }) {
       <span className="small">Đã chọn {value.length} sản phẩm</span>
     </div>
   );
+}
+
+// Bảng chọn các CTTL đã cài đặt (dùng cho CTTB có tham gia CTTL)
+function CttlPicker({ all, value, onChange }) {
+  if (!all.length) return <p className="small">Chưa có CTTL nào được cài đặt. Hãy cài đặt CTTL trước (mã CT của CTTL phải trùng "Mã CTTL" trong file 5.4).</p>;
+  const set = new Set(value);
+  const toggle = m => onChange(set.has(m) ? value.filter(x => x !== m) : [...value, m]);
+  return <div style={{ overflowX: 'auto', marginBottom: 10 }}>
+    <table>
+      <thead><tr><th></th><th>Mã CTTL</th><th>Tên viết tắt</th><th>Quy định</th></tr></thead>
+      <tbody>{all.map(c => <tr key={c.ma_ct}>
+        <td><input type="checkbox" checked={set.has(c.ma_ct)} onChange={() => toggle(c.ma_ct)} /></td>
+        <td>{c.ma_ct}</td><td>{c.ten_viet_tat}</td><td className="small">{summary(c)}</td></tr>)}</tbody>
+    </table>
+    <span className="small">Đã chọn {value.length} CTTL. Khách phải có trong file 5.4 của các CTTL này (và có ở file 7.2) mới được xét.</span>
+  </div>;
 }
 
 // Quy định hàng tặng: tặng hàng (nhiều sản phẩm), tặng tiền hoặc giảm %
@@ -251,6 +271,8 @@ export default function Page() {
     if (badRange) return setMsg('Thời gian áp dụng không hợp lệ: "đến ngày" phải sau hoặc bằng "từ ngày".');
     const errQua = f.cach_tinh === 'tay' ? '' : checkQua(f.quy_dinh, f.phan_loai, catCodes);
     if (errQua) return setMsg(errQua);
+    if (f.phan_loai === 'CTTB' && f.cach_tinh !== 'tay' && f.quy_dinh.co_cttl && !(f.quy_dinh.cttl || []).length)
+      return setMsg('Đã tick "Có tham gia CTTL" nhưng chưa chọn CTTL nào. Hãy chọn ít nhất một CTTL trong bảng.');
     if (nt.mode === 'co' && !nt.tb_id) return setMsg('Hãy chọn thông báo, hoặc chọn "Tạo thông báo mới" / "Chưa gán".');
     if (nt.mode === 'moi' && (!nt.so_tb.trim() || !nt.ten.trim())) return setMsg('Thông báo mới cần có số TB và tên.');
     if (nt.mode === 'moi' && (!tu || !den)) return setMsg('Tạo thông báo mới cần điền Thời gian áp dụng (từ ngày, đến ngày) ở phía trên.');
@@ -281,7 +303,8 @@ export default function Page() {
       }
       setMsg('Đã lưu ' + ma + (nt.mode === 'moi' ? ', đã tạo thông báo ' + nt.so_tb + ' và gán mã CT' : nt.mode === 'co' ? ' và gán vào thông báo ' + (chosenTb ? chosenTb.so_tb : '') : '') +
         (nt.mode !== 'khong' && nt.loaded ? (ngansach.length ? ', kèm ngân sách riêng của mã CT.' : '. Mã CT này chưa có ngân sách.') : '.') +
-        (f.phan_loai === 'CT nền' ? ' Nếu file 5.1 đã up trước đó, hãy up lại để tính theo dòng "Hàng KM".' : ''));
+        (f.phan_loai === 'CT nền' ? ' Nếu file 5.1 đã up trước đó, hãy up lại để tính theo dòng "Hàng KM".' : '') +
+        (f.phan_loai === 'CTTB' ? ' Hãy up lại 7.2, 2.2 (và 5.4 nếu có tick CTTL) của tháng rồi bấm Tính lại.' : ''));
       setF(EMPTY); setNtState(NT0); setEditing(false); setNote('');
       load();
     } catch (e) {
@@ -348,7 +371,18 @@ export default function Page() {
 
           {ready && isTL(f.phan_loai) && <div className="rule">
             <h3>{f.phan_loai === 'CTTB' ? 'Trưng bày và doanh số' : 'Tích lũy doanh số'}</h3>
-            {f.phan_loai === 'CTTB' && <p className="small">NPP phải đạt trưng bày (file 7.2, mã CTTB trùng mã CT) và đạt doanh số mới được thưởng.</p>}
+            {f.phan_loai === 'CTTB' && <>
+              <p className="small">CTTB tính theo KHÁCH: khách ở file 7.2 (mã CTTB trùng mã CT) phải đạt doanh số (file 2.2, cộng theo Mã KH) rồi đạt trưng bày (cột Trade chấm = Dat) mới được thưởng.</p>
+              <label className="line"><input type="checkbox" checked={!!q.co_cttl}
+                onChange={e => setQs({ co_cttl: e.target.checked, cttl: e.target.checked ? (q.cttl || []) : [] })} />Có tham gia CTTL</label>
+              {q.co_cttl
+                ? <>
+                  <p className="small">Có tick: lấy khách trong file 5.4 của các CTTL được chọn, khách phải có ở cả 5.4 và 7.2 rồi mới xét doanh số và trưng bày. Chọn CTTL đã cài đặt:</p>
+                  <CttlPicker all={list.filter(c => c.phan_loai === 'CTTL')} value={q.cttl || []} onChange={v => setQ('cttl', v)} />
+                </>
+                : <p className="small">Không tick: chỉ cần khách ở 7.2 đạt doanh số (file 2.2) và đạt trưng bày.</p>}
+            </>}
+            {f.phan_loai !== 'CTTB' && <p className="small">NPP đạt ngưỡng doanh số của danh mục sản phẩm thì được thưởng.</p>}
             <div className="line">Doanh số <Sel value={q.ds_op} onChange={v => setQ('ds_op', v)} opts={OPS} />
               <input type="number" value={q.ds_so} onChange={e => setQ('ds_so', e.target.value)} /><Sel value={q.ds_dv} onChange={v => setQ('ds_dv', v)} opts={DV_MUA} /></div>
             <div className="line">Thưởng <Sel value={q.thuong_kieu} onChange={v => setQ('thuong_kieu', v)} opts={[['tien', 'Số tiền'], ['pt', '% doanh số']]} />
