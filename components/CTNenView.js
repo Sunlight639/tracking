@@ -28,11 +28,15 @@ export default function CTNenView({ thang }) {
     api('tiendo.ctnen', { thang }).then(setD).catch(e => setErr(e.message));
   }, [thang]);
 
+  // Tên CT là nhãn chính; nếu chưa có tên thì dùng mã
+  const nameOf = c => c.ten || c.ma_ct;
+  const hit = (c, v) => [c.ma_ct, c.ten, v].some(x => low(x).includes(low(q)));
+
   const list = useMemo(() => (d?.list || []).filter(c => {
     if (sel !== 'ALL' && c.ma_ct !== sel) return false;
     if (st !== 'ALL' && c.tt !== st) return false;
     if (!q) return true;
-    return low(c.ma_ct).includes(low(q)) || low(c.ten).includes(low(q)) || c.vungs.some(v => low(v.vung).includes(low(q)));
+    return hit(c, '') || c.vungs.some(v => hit(c, v.vung));
   }), [d, sel, st, q]);
 
   const npps = useMemo(() => (d?.npps || []).filter(x => (sel === 'ALL' || x.ma_ct === sel) &&
@@ -43,13 +47,13 @@ export default function CTNenView({ thang }) {
     { dung: 0, ds: 0, cp: 0, ns: 0, cp_lk: 0, ns_lk: 0 });
   const pct = (a, b) => b > 0 ? a / b * 100 : 0;
 
-  function openDon(ma_ct, ten, vung) {
-    const title = ma_ct + (ten ? ' · ' + ten : '') + (vung ? ' · ' + vung : '');
+  function openDon(c, vung) {
+    const title = nameOf(c) + (vung ? ' · ' + vung : '');
     setModal({ title, list: null });
-    api('tiendo.ctnendon', { thang, ma_ct, vung }).then(l => setModal({ title, list: l }))
+    api('tiendo.ctnendon', { thang, ma_ct: c.ma_ct, vung }).then(l => setModal({ title, list: l }))
       .catch(e => setModal({ title, list: [], err: e.message }));
   }
-  const Num = ({ v, c, vung }) => <button className="link" disabled={!v} onClick={() => openDon(c.ma_ct, c.ten, vung)}
+  const Num = ({ v, c, vung }) => <button className="link" disabled={!v} onClick={() => openDon(c, vung)}
     style={{ fontWeight: 700, textDecoration: v ? 'underline' : 'none', fontSize: 14 }}>{money(v)}</button>;
   const Status = ({ t }) => <span className="tag" style={{ background: COLOR[t] }}>{t}</span>;
 
@@ -62,31 +66,31 @@ export default function CTNenView({ thang }) {
         <h2>Danh mục CT nền</h2>
         <div className="row" style={{ marginBottom: 10 }}>
           <button className={btn(sel === 'ALL')} onClick={() => setSel('ALL')}>Tất cả</button>
-          {d.list.map(c => <button key={c.ma_ct} className={btn(sel === c.ma_ct)} onClick={() => setSel(c.ma_ct)}>{c.ma_ct}</button>)}
+          {d.list.map(c => <button key={c.ma_ct} className={btn(sel === c.ma_ct)} onClick={() => setSel(c.ma_ct)}>{nameOf(c)}</button>)}
         </div>
         <div className="row" style={{ alignItems: 'center' }}>
-          <button className={btn(view === 'ct')} onClick={() => setView('ct')}>Xem theo mã CT và vùng</button>
+          <button className={btn(view === 'ct')} onClick={() => setView('ct')}>Xem theo CT và vùng</button>
           <button className={btn(view === 'npp')} onClick={() => setView('npp')}>Xem theo NPP</button>
           {view === 'ct' && ['ALL', 'Bình thường', 'Sắp vượt', 'Vượt ngân sách', 'Chưa có ngân sách'].map(x =>
             <button key={x} className={btn(st === x)} onClick={() => setSt(x)}>{x === 'ALL' ? 'Tất cả' : x}</button>)}
-          <input type="text" placeholder="Tìm mã CT, tên CT, vùng, NPP" value={q} onChange={e => setQ(e.target.value)} />
+          <input type="text" placeholder="Tìm tên CT, mã CT, vùng, NPP" value={q} onChange={e => setQ(e.target.value)} />
           <button className="btn ghost" onClick={() => { setSel('ALL'); setSt('ALL'); setQ(''); }}>Xóa bộ lọc</button>
         </div>
       </section>
 
       {view === 'ct' ? <div style={{ overflowX: 'auto' }}><table>
-        <thead><tr><th>Mã CT / Vùng</th><th>Số suất (đơn)</th><th>Doanh số</th><th>Chi phí tháng</th><th>Ngân sách tháng</th>
+        <thead><tr><th>Tên CT / Vùng</th><th>Số suất (đơn)</th><th>Doanh số</th><th>Chi phí tháng</th><th>Ngân sách tháng</th>
           <th>% tháng</th><th>Chi phí lũy kế</th><th>Ngân sách lũy kế</th><th>% lũy kế</th><th>Trạng thái</th></tr></thead>
         <tbody>
           {list.length === 0 && <tr><td colSpan={10} className="small">Không có dữ liệu phù hợp với bộ lọc.</td></tr>}
           {list.map(c => [
             <tr key={c.ma_ct} style={{ background: 'var(--lav)' }}>
-              <td><b>{c.ma_ct}</b> <span className="small">{c.ten !== c.ma_ct ? c.ten : ''}</span></td>
+              <td><b>{nameOf(c)}</b>{c.ten !== c.ma_ct && <div className="small">Mã CT: {c.ma_ct}</div>}</td>
               <td><Num v={c.dung} c={c} /></td><td>{money(c.ds)}</td>
               <td>{money(c.cp)}</td><td>{money(c.ns)}</td><td><Bar p={c.pt} /></td>
               <td>{money(c.cp_lk)}</td><td>{money(c.ns_lk)}</td><td><Bar p={c.pt_lk} /></td>
               <td><Status t={c.tt} /></td></tr>,
-            ...c.vungs.filter(v => !q || low(v.vung).includes(low(q)) || low(c.ma_ct).includes(low(q)) || low(c.ten).includes(low(q)))
+            ...c.vungs.filter(v => !q || hit(c, v.vung))
               .map(v => <tr key={c.ma_ct + v.vung}>
                 <td>{v.vung}</td><td><Num v={v.dung} c={c} vung={v.vung} /></td><td>{money(v.ds)}</td>
                 <td colSpan={7} className="small">Chi phí và ngân sách tính theo mã CT, chưa chia theo vùng.</td></tr>)])}
@@ -95,10 +99,10 @@ export default function CTNenView({ thang }) {
             <td><b>{money(tot.cp_lk)}</b></td><td><b>{money(tot.ns_lk)}</b></td><td><Bar p={pct(tot.cp_lk, tot.ns_lk)} /></td><td></td></tr>}
         </tbody></table></div>
       : <div style={{ overflowX: 'auto' }}><table>
-        <thead><tr><th>Mã CT</th><th>Vùng</th><th>NPP</th><th>Số suất (đơn)</th><th>Doanh số</th></tr></thead>
+        <thead><tr><th>Tên CT</th><th>Vùng</th><th>NPP</th><th>Số suất (đơn)</th><th>Doanh số</th></tr></thead>
         <tbody>
           {npps.length === 0 && <tr><td colSpan={5} className="small">Không có dữ liệu NPP phù hợp.</td></tr>}
-          {npps.map(x => <tr key={x.ma_ct + x.vung + x.npp}><td>{x.ma_ct}</td><td>{x.vung}</td><td>{x.npp}</td>
+          {npps.map(x => <tr key={x.ma_ct + x.vung + x.npp}><td>{x.ten || x.ma_ct}</td><td>{x.vung}</td><td>{x.npp}</td>
             <td>{money(x.dung)}</td><td>{money(x.ds)}</td></tr>)}
         </tbody></table></div>}
     </>}
