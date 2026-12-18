@@ -10,8 +10,12 @@ export async function POST(req) {
   const url = process.env.GAS_URL || LINK_APPS_SCRIPT;
   if (!url) return Response.json({ ok: false, error: 'Chưa đặt GAS_URL trên Vercel và chưa dán link vào app/api/gas/route.js' });
   const body = await req.text();
+
+  // Tự ngắt sau 55 giây để trả về lỗi dễ hiểu, trước khi Vercel tự cắt lúc 60 giây
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 55000);
   try {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body, redirect: 'follow', cache: 'no-store' });
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body, redirect: 'follow', cache: 'no-store', signal: ctl.signal });
     const text = await r.text();
     const head = text.trim().slice(0, 200);
     if (head.startsWith('<')) {
@@ -22,6 +26,14 @@ export async function POST(req) {
     }
     return new Response(text, { headers: { 'Content-Type': 'application/json' } });
   } catch (e) {
-    return Response.json({ ok: false, error: 'Không gọi được Apps Script: ' + e.message });
+    const slow = e && e.name === 'AbortError';
+    return Response.json({
+      ok: false,
+      error: slow
+        ? 'Apps Script phản hồi quá chậm (hơn 55 giây). Hãy thử lại; nếu lặp lại, dữ liệu trong Google Sheet có thể đã quá lớn.'
+        : 'Không gọi được Apps Script: ' + (e && e.message ? e.message : e),
+    });
+  } finally {
+    clearTimeout(timer);
   }
 }
