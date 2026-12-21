@@ -102,13 +102,14 @@ export default function CTNenView({ thang }) {
         {crumb}
         {modal.err && <div className="msg">{modal.err}</div>}
         {!o ? <p className="small">Đang tải…</p> : <>
-          <p className="small">{o.length} đơn hàng có hàng KM.</p>
+          <p className="small">{o.length} đơn hàng có hàng KM. Số hộp mua lấy từ cột Sản Lượng Bán của các dòng "Hàng Bán" mang mã CT này.</p>
           {o.length > 0 && !o.some(x => x.co_sl) && <div className="msg">Dữ liệu đơn chưa có số hộp theo từng đơn. Hãy up lại file 5.1 của tháng này để thấy hộp và chi phí từng đơn.</div>}
+          {o.length > 0 && o.some(x => x.co_sl) && !o.some(x => x.mua > 0) && <div className="msg">Chưa có số hộp mua. Hãy up lại file 5.1 của tháng này (bản đọc mới) để thấy cột này.</div>}
           <div style={{ overflowX: 'auto' }}><table>
-            <thead><tr><th>Mã đơn hàng</th><th>Sản phẩm tặng (số hộp)</th><th>Hàng KM</th><th>Chi phí</th></tr></thead>
+            <thead><tr><th>Mã đơn hàng</th><th>Sản phẩm tặng</th><th>Số hộp mua</th><th>Hàng KM</th><th>Chi phí</th></tr></thead>
             <tbody>
-              {o.length === 0 && <tr><td colSpan={4} className="small">Không có đơn nào.</td></tr>}
-              {o.map(x => <tr key={x.ma_don}><td>{x.ma_don}</td><td>{x.sps}</td><td>{qty(x.sl)}</td><td>{money(x.cp)}</td></tr>)}
+              {o.length === 0 && <tr><td colSpan={5} className="small">Không có đơn nào.</td></tr>}
+              {o.map(x => <tr key={x.ma_don}><td>{x.ma_don}</td><td>{x.sps}</td><td>{qty(x.mua)}</td><td>{qty(x.sl)}</td><td>{money(x.cp)}</td></tr>)}
             </tbody></table></div></>}
       </>;
     }
