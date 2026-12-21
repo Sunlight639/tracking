@@ -29,8 +29,10 @@ function defaults(loai) {
     ...(loai === 'CTTB' ? { co_cttl: false, cttl: [] } : {}),
     quy: { bat: false, tb3: true, muc: [{ nguong: '', kieu: 'tien', so: '' }] } };
   const dv = loai === 'CT nền' ? 'le' : 'thung';
-  return { mua_op: '>=', mua_so: '', mua_dv: dv, sp: [], ten_loai: '',
-    tang_loai: 'hang', tang_so: '', tang_dv: dv, qua: [{ sp: '', so: '', dv }] };
+  // mua_kieu: 'hoac' = mua bất kỳ sản phẩm nào trong nhóm (cộng gộp), 'va' = phải mua đủ cả nhóm
+  // qua_kieu: 'va' = tặng tất cả các dòng, 'hoac' = tặng một trong các sản phẩm
+  return { mua_op: '>=', mua_so: '', mua_dv: dv, mua_kieu: 'hoac', sp: [], ten_loai: '',
+    tang_loai: 'hang', qua_kieu: 'va', tang_so: '', tang_dv: dv, qua: [{ sp: '', so: '', dv }] };
 }
 
 // Nâng quy định cũ (chưa có dòng hàng tặng) lên cấu trúc mới
@@ -52,14 +54,17 @@ function packQuy(q, loai) {
   const o = { ...q };
   const lt = loai === 'CT nền' ? 'hang' : (o.tang_loai || 'hang');
   o.tang_loai = lt;
+  o.mua_kieu = (o.mua_kieu === 'va' && (o.sp || []).length > 1) ? 'va' : 'hoac';
   if (lt === 'hang') {
     const qua = (o.qua || []).filter(x => String(x.sp).trim() || x.so !== '')
       .map(x => ({ sp: String(x.sp).trim(), so: Number(x.so), dv: x.dv }));
     o.qua = qua;
+    o.qua_kieu = (o.qua_kieu === 'hoac' && qua.length > 1) ? 'hoac' : 'va';
     o.tang_so = qua[0] ? qua[0].so : '';
     o.tang_dv = qua[0] ? qua[0].dv : (loai === 'CT nền' ? 'le' : 'thung');
   } else {
     o.qua = [];
+    o.qua_kieu = 'va';
     o.tang_dv = lt;
   }
   return o;
@@ -85,7 +90,11 @@ function giftText(q) {
   if (lt === 'vnd') return money(q.tang_so) + ' VNĐ';
   if (lt === 'pt') return money(q.tang_so) + '%';
   const rows = (q.qua || []).filter(x => x.sp);
-  if (rows.length) return rows.map(x => money(x.so) + ' ' + DVN[x.dv] + ' ' + x.sp).join(' + ');
+  if (rows.length) {
+    const hoac = q.qua_kieu === 'hoac' && rows.length > 1;
+    const t = rows.map(x => money(x.so) + ' ' + DVN[x.dv] + ' ' + x.sp).join(hoac ? ' hoặc ' : ' + ');
+    return hoac ? 'một trong: ' + t : t;
+  }
   return money(q.tang_so) + ' ' + DVN[q.tang_dv];
 }
 
@@ -102,7 +111,9 @@ function summary(c) {
     if (q.quy && q.quy.bat) s += '. Có thưởng quý ' + q.quy.muc.length + ' mức';
     return s + tg;
   }
-  const mua = sp ? (sp <= 3 ? ' (' + q.sp.join(', ') + ')' : ' (' + sp + ' SP)') : '';
+  const nhom = sp ? (sp <= 3 ? q.sp.join(', ') : sp + ' SP') : '';
+  const kieuMua = sp > 1 ? (q.mua_kieu === 'va' ? ', mua đủ cả nhóm' : ', tính gộp cả nhóm') : '';
+  const mua = sp ? ' (' + nhom + kieuMua + ')' : '';
   const s = 'Mua ' + q.mua_op + ' ' + money(q.mua_so) + ' ' + DVN[q.mua_dv] + mua + ' tặng ' + giftText(q);
   return (c.phan_loai === 'CT nền' ? s + '. Tính theo dòng "Hàng KM" của file 5.1' : s) + tg;
 }
@@ -149,7 +160,7 @@ function CttlPicker({ all, value, onChange }) {
   </div>;
 }
 
-// Quy định hàng tặng: tặng hàng (nhiều sản phẩm), tặng tiền hoặc giảm %
+// Quy định hàng tặng: tặng hàng (nhiều sản phẩm, "và" hoặc "hoặc"), tặng tiền hoặc giảm %
 function GiftEditor({ q, setMany, setQ, cat, nen }) {
   const lt = nen ? 'hang' : (q.tang_loai || 'hang');
   const dvs = nen ? DV_QUA_NEN : DV_QUA;
@@ -157,12 +168,22 @@ function GiftEditor({ q, setMany, setQ, cat, nen }) {
   const names = {};
   cat.forEach(p => { names[String(p.ma_sp)] = p.ten_sp; });
   const lines = q.qua && q.qua.length ? q.qua : [];
+  const buy = q.sp || [];
+  const orMode = q.qua_kieu === 'hoac';
   const upd = (i, k, v) => setQ('qua', lines.map((x, j) => j === i ? { ...x, [k]: v } : x));
   const pickKind = k => setMany({
     tang_loai: k,
     tang_dv: k === 'hang' ? (lines[0] ? lines[0].dv : dvDefault) : k,
     ...(k === 'hang' && !lines.length ? { qua: [{ sp: '', so: '', dv: dvDefault }] } : {}),
   });
+  // Tặng cùng loại: mỗi sản phẩm mua thành một dòng tặng, các dòng là lựa chọn thay thế nhau
+  function fillFromBuy() {
+    if (!buy.length) return;
+    if (buy.length > 20 && !confirm('Sẽ tạo ' + buy.length + ' dòng tặng (mỗi sản phẩm mua một dòng). Tiếp tục?')) return;
+    const so = lines[0] && Number(lines[0].so) > 0 ? lines[0].so : 1;
+    const dv = lines[0] ? lines[0].dv : dvDefault;
+    setMany({ qua: buy.map(sp => ({ sp, so, dv })), qua_kieu: buy.length > 1 ? 'hoac' : 'va' });
+  }
   return <div style={{ marginBottom: 12 }}>
     {!nen && <div className="line">Hình thức tặng:
       {[['hang', 'Tặng hàng'], ['vnd', 'Tặng tiền (VNĐ)'], ['pt', 'Giảm theo %']].map(([k, l]) =>
@@ -171,7 +192,7 @@ function GiftEditor({ q, setMany, setQ, cat, nen }) {
 
     {lt === 'hang' ? <>
       <datalist id="dl-sp">{cat.slice(0, 3000).map(p => <option key={p.ma_sp} value={p.ma_sp} label={p.ten_sp} />)}</datalist>
-      <p className="small" style={{ margin: '0 0 8px' }}>Hàng tặng: mỗi dòng là một sản phẩm tặng kèm. Ví dụ "mua 40 thùng C tặng 1 thùng D và 1 thùng E" thì thêm 2 dòng (D, 1, thùng) và (E, 1, thùng).</p>
+      <p className="small" style={{ margin: '0 0 8px' }}>Hàng tặng: mỗi dòng là một sản phẩm tặng kèm. Ví dụ "mua 40 thùng C tặng 1 thùng D và 1 thùng E" thì thêm 2 dòng (D, 1, thùng) và (E, 1, thùng), chọn "Và". Ví dụ "mua 4 gói trong nhóm A, B, C tặng 1 gói cùng loại" thì chọn "Hoặc".</p>
       {lines.map((x, i) => {
         const nm = names[String(x.sp).trim()];
         return <div key={i} style={{ marginBottom: 8 }}>
@@ -184,7 +205,15 @@ function GiftEditor({ q, setMany, setQ, cat, nen }) {
           {x.sp && <div className="small">{nm ? nm : (cat.length ? 'Mã này không có trong danh mục sản phẩm đã up' : '')}</div>}
         </div>;
       })}
-      <button type="button" className="btn ghost" onClick={() => setQ('qua', [...lines, { sp: '', so: '', dv: dvDefault }])}>Thêm sản phẩm tặng</button>
+      <div className="row" style={{ marginBottom: 8 }}>
+        <button type="button" className="btn ghost" onClick={() => setQ('qua', [...lines, { sp: '', so: '', dv: dvDefault }])}>Thêm sản phẩm tặng</button>
+        <button type="button" className="btn ghost" disabled={!buy.length} onClick={fillFromBuy}>Tặng cùng loại: điền từ sản phẩm mua</button>
+      </div>
+      {lines.length > 1 && <div className="line">Cách áp dụng các sản phẩm tặng:
+        <label><input type="radio" checked={!orMode} onChange={() => setQ('qua_kieu', 'va')} /> Và (tặng tất cả các dòng)</label>
+        <label><input type="radio" checked={orMode} onChange={() => setQ('qua_kieu', 'hoac')} /> Hoặc (tặng một trong các sản phẩm, không cần áp dụng hết)</label>
+      </div>}
+      {lines.length > 1 && orMode && <p className="small">Giá trị 1 suất khi nhập ngân sách theo số suất sẽ là giá bình quân của các sản phẩm trong nhóm.</p>}
     </> : <div className="line">Tặng
       <input type="number" value={q.tang_so} onChange={e => setQ('tang_so', e.target.value)} /> {lt === 'vnd' ? 'VNĐ' : '% (trên giá trị mua)'}</div>}
   </div>;
@@ -365,6 +394,13 @@ export default function Page() {
               <input type="number" value={q.mua_so} onChange={e => setQ('mua_so', e.target.value)} /><Sel value={q.mua_dv} onChange={v => setQ('mua_dv', v)} opts={DV_MUA} /></div>
             <p className="small" style={{ margin: '0 0 8px' }}>Sản phẩm mua (danh mục áp dụng):</p>
             <SpPicker all={cat} value={q.sp || []} onChange={v => setQ('sp', v)} />
+            {(q.sp || []).length > 1 && <>
+              <div className="line" style={{ marginTop: 8 }}>Cách áp dụng hàng mua:
+                <label><input type="radio" checked={q.mua_kieu !== 'va'} onChange={() => setQ('mua_kieu', 'hoac')} /> Hoặc (mua bất kỳ sản phẩm nào trong nhóm, số lượng cộng gộp)</label>
+                <label><input type="radio" checked={q.mua_kieu === 'va'} onChange={() => setQ('mua_kieu', 'va')} /> Và (phải mua đủ tất cả sản phẩm trong nhóm)</label>
+              </div>
+              <p className="small">Lựa chọn hàng mua hiện chỉ được ghi nhận. Chi phí vẫn tính từ các dòng hàng tặng thật trong 5.1.</p>
+            </>}
             <div style={{ height: 12 }} />
             <GiftEditor q={q} setMany={setQs} setQ={setQ} cat={cat} nen={nen} />
           </div>}
