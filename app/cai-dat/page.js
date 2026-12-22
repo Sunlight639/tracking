@@ -16,6 +16,17 @@ const isTL = l => l === 'CTTL' || l === 'CTTB';
 const dLabel = d => d ? d.split('-').reverse().join('/') : '';
 const EMPTY = { ma_ct: '', ten_viet_tat: '', phan_loai: '', cach_tinh: '', quy_dinh: { tu_ngay: '', den_ngay: '' } };
 const NT0 = { mode: 'co', tb_id: '', so_tb: '', ten: '', bud: 'vnd', cells: {}, gts: {}, scope: 'mien', sel: null, loaded: true };
+// quy.dv: đơn vị tính các mức thưởng quý ('' = cùng đơn vị với điều kiện tháng)
+const QUY0 = { bat: false, tb3: true, dv: '', muc: [{ nguong: '', kieu: 'tien', so: '' }] };
+
+// So sánh tên vùng không phân biệt dấu, hoa thường, khoảng trắng thừa (giống phía Apps Script)
+const nv = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
+
+// Bản sao các trường quy định riêng của một khối (ngưỡng, thưởng, thưởng quý)
+const copyRule = r => ({
+  ds_op: r.ds_op, ds_so: r.ds_so, ds_dv: r.ds_dv, thuong_kieu: r.thuong_kieu, thuong_so: r.thuong_so,
+  quy: JSON.parse(JSON.stringify(r.quy || QUY0)),
+});
 
 function months(a, b) {
   if (!a || !b || a > b) return [];
@@ -25,10 +36,10 @@ function months(a, b) {
 }
 
 function defaults(loai) {
-  // quy.dv: đơn vị tính mức thưởng quý ('' = cùng đơn vị với điều kiện tháng; thung, le, loc, vnd = doanh số VNĐ)
   if (isTL(loai)) return { ds_op: '>=', ds_so: '', ds_dv: 'vnd', sp: [], thuong_kieu: 'tien', thuong_so: '',
     ...(loai === 'CTTB' ? { co_cttl: false, cttl: [] } : {}),
-    quy: { bat: false, tb3: true, dv: '', muc: [{ nguong: '', kieu: 'tien', so: '' }] } };
+    phamvi: 'qg', kv: [],
+    quy: JSON.parse(JSON.stringify(QUY0)) };
   const dv = loai === 'CT nền' ? 'le' : 'thung';
   // mua_kieu: 'hoac' = mua bất kỳ sản phẩm nào trong nhóm (cộng gộp), 'va' = phải mua đủ cả nhóm
   // qua_kieu: 'va' = tặng tất cả các dòng, 'hoac' = tặng một trong các sản phẩm
@@ -49,9 +60,20 @@ function upgrade(q, loai) {
   return o;
 }
 
+// Phạm vi khu vực: sắp xếp các khối (khối còn lại đứng cuối) và đồng bộ các trường gốc theo khối còn lại (hoặc khối đầu)
+function packKv(q) {
+  const kv = (q.kv || []).map(b => ({
+    ...b, con_lai: !!b.con_lai,
+    vung: b.con_lai ? [] : (b.vung || []).map(x => String(x).trim()).filter(Boolean),
+  }));
+  kv.sort((a, b) => Number(a.con_lai) - Number(b.con_lai));
+  const first = kv.find(b => b.con_lai) || kv[0];
+  return { ...q, ...(first ? copyRule(first) : {}), phamvi: 'kv', kv };
+}
+
 // Chuẩn bị quy định để lưu: bỏ dòng tặng trống, giữ tang_so/tang_dv theo dòng đầu (để các phần tính cũ vẫn chạy)
 function packQuy(q, loai) {
-  if (isTL(loai)) return q;
+  if (isTL(loai)) return q.phamvi === 'kv' ? packKv(q) : { ...q, phamvi: 'qg', kv: [] };
   const o = { ...q };
   const lt = loai === 'CT nền' ? 'hang' : (o.tang_loai || 'hang');
   o.tang_loai = lt;
@@ -84,6 +106,29 @@ function checkQua(q, loai, codes) {
   return '';
 }
 
+// Kiểm tra phạm vi khu vực khi lưu
+function checkKv(q) {
+  if (q.phamvi !== 'kv') return '';
+  const kv = q.kv || [];
+  if (!kv.length) return 'Phạm vi theo khu vực cần ít nhất một khối. Hãy thêm cài đặt cho khu vực hoặc chọn Toàn quốc.';
+  if (kv.filter(b => b.con_lai).length > 1) return 'Chỉ được có một khối "Tất cả vùng còn lại".';
+  const seen = {};
+  let n = 0;
+  for (const b of kv) {
+    if (!b.con_lai) n++;
+    const ten = b.con_lai ? 'Khối "Tất cả vùng còn lại"' : 'Khu vực ' + n;
+    if (!b.con_lai && !(b.vung || []).length) return ten + ': chưa chọn vùng nào.';
+    for (const v of b.vung || []) {
+      const k = nv(v);
+      if (seen[k]) return 'Vùng "' + v + '" đang nằm trong hai khối. Mỗi vùng chỉ thuộc một khối.';
+      seen[k] = true;
+    }
+    if (b.ds_so === '' || b.ds_so == null) return ten + ': chưa nhập ngưỡng doanh số.';
+    if (b.thuong_so === '' || b.thuong_so == null) return ten + ': chưa nhập mức thưởng.';
+  }
+  return '';
+}
+
 const reward = (k, s) => k === 'pt' ? s + '% doanh số' : money(s) + ' VNĐ';
 
 function giftText(q) {
@@ -104,12 +149,20 @@ function summary(c) {
   const sp = (q.sp || []).length;
   const tg = q.tu_ngay || q.den_ngay ? '. Áp dụng ' + (dLabel(q.tu_ngay) || '…') + ' - ' + (dLabel(q.den_ngay) || '…') : '';
   if (isTL(c.phan_loai)) {
+    if (q.phamvi === 'kv' && (q.kv || []).length) {
+      const rt = b => 'doanh số ' + b.ds_op + ' ' + money(b.ds_so) + ' ' + DVN[b.ds_dv] + ', thưởng ' + reward(b.thuong_kieu, b.thuong_so);
+      const bt = b => (b.con_lai ? 'các vùng còn lại' : (b.vung || []).length + ' vùng (' + (b.vung || []).slice(0, 3).join(', ') + ((b.vung || []).length > 3 ? '…' : '') + ')') + ': ' + rt(b);
+      let s = 'Theo khu vực, ' + sp + ' SP. ' + q.kv.map(bt).join('; ');
+      if (!q.kv.some(b => b.con_lai)) s += '; vùng khác không áp dụng';
+      if (q.kv.some(b => b.quy && b.quy.bat)) s += '. Có thưởng quý';
+      return s + tg;
+    }
     let s = 'Doanh số ' + q.ds_op + ' ' + money(q.ds_so) + ' ' + DVN[q.ds_dv] + ', thưởng ' + reward(q.thuong_kieu, q.thuong_so) + ', ' + sp + ' SP';
     if (c.phan_loai === 'CTTB') {
       const dau = q.co_cttl ? 'Khách trong 5.4 của CTTL ' + ((q.cttl || []).join(', ') || '…') + ' (phải có ở 7.2), đạt trưng bày và ' : 'Khách ở 7.2 đạt trưng bày và ';
       s = dau + s.charAt(0).toLowerCase() + s.slice(1);
     }
-    if (q.quy && q.quy.bat) s += '. Có thưởng quý ' + q.quy.muc.length + ' mức' + (q.quy.dv ? ' (tính theo ' + (q.quy.dv === 'vnd' ? 'doanh số VNĐ' : DVN[q.quy.dv]) + ')' : '');
+    if (q.quy && q.quy.bat) s += '. Có thưởng quý ' + q.quy.muc.length + ' mức' + (q.quy.dv ? ' (tính theo ' + DVN[q.quy.dv] + ')' : '');
     return s + tg;
   }
   const nhom = sp ? (sp <= 3 ? q.sp.join(', ') : sp + ' SP') : '';
@@ -158,6 +211,106 @@ function CttlPicker({ all, value, onChange }) {
         <td>{c.ma_ct}</td><td>{c.ten_viet_tat}</td><td className="small">{summary(c)}</td></tr>)}</tbody>
     </table>
     <span className="small">Đã chọn {value.length} CTTL. Khách phải có trong file 5.4 của các CTTL này (và có ở file 7.2) mới được xét.</span>
+  </div>;
+}
+
+// Các trường quy định riêng: ngưỡng doanh số, mức thưởng, thưởng quý. Dùng cho quy định toàn quốc và cho từng khối khu vực.
+function RuleFields({ r, set, loai }) {
+  const quy = r.quy || QUY0;
+  const mucs = quy.muc || [];
+  const qdv = quy.dv || r.ds_dv; // đơn vị của các mức thưởng quý
+  const setQuy = (k, v) => set({ quy: { ...quy, [k]: v } });
+  const setMuc = (i, k, v) => setQuy('muc', mucs.map((m, j) => j === i ? { ...m, [k]: v } : m));
+  return <>
+    <div className="line">Doanh số <Sel value={r.ds_op} onChange={v => set({ ds_op: v })} opts={OPS} />
+      <input type="number" value={r.ds_so} onChange={e => set({ ds_so: e.target.value })} /><Sel value={r.ds_dv} onChange={v => set({ ds_dv: v })} opts={DV_MUA} /></div>
+    <div className="line">Thưởng <Sel value={r.thuong_kieu} onChange={v => set({ thuong_kieu: v })} opts={[['tien', 'Số tiền'], ['pt', '% doanh số']]} />
+      <input type="number" value={r.thuong_so} onChange={e => set({ thuong_so: e.target.value })} />{r.thuong_kieu === 'pt' ? '%' : 'VNĐ'}</div>
+    <label className="line"><input type="checkbox" checked={!!quy.bat} onChange={e => setQuy('bat', e.target.checked)} />Có thưởng quý</label>
+    {quy.bat && <>
+      <div className="line">Mức thưởng quý tính theo
+        <Sel value={quy.dv || ''} onChange={v => setQuy('dv', v)}
+          opts={[['', 'Cùng đơn vị với điều kiện tháng (' + DVN[r.ds_dv] + ')'], ...DV_MUA]} /></div>
+      <p className="small">Tổng doanh số 3 tháng của quý, tính theo đơn vị {DVN[qdv]}. NPP nhận mức cao nhất đạt được.</p>
+      {mucs.map((m, i) => <div className="line" key={i}>Mức {i + 1}: từ
+        <input type="number" value={m.nguong} onChange={e => setMuc(i, 'nguong', e.target.value)} />{DVN[qdv]}
+        {qdv === 'vnd' && m.nguong !== '' && m.nguong != null ? ' (= ' + money(m.nguong) + ' VNĐ)' : ''} thưởng
+        <Sel value={m.kieu} onChange={v => setMuc(i, 'kieu', v)} opts={[['tien', 'Số tiền'], ['pt', '%']]} />
+        <input type="number" value={m.so} onChange={e => setMuc(i, 'so', e.target.value)} />
+        <button type="button" className="link" onClick={() => setQuy('muc', mucs.filter((_, j) => j !== i))}>Xóa</button></div>)}
+      <button type="button" className="btn ghost" onClick={() => setQuy('muc', [...mucs, { nguong: '', kieu: 'tien', so: '' }])}>Thêm mức</button>
+      {loai === 'CTTB' && <label className="line" style={{ marginTop: 10 }}><input type="checkbox" checked={!!quy.tb3} onChange={e => setQuy('tb3', e.target.checked)} />Chỉ xét khi NPP đạt trưng bày đủ cả 3 tháng của quý</label>}
+    </>}
+  </>;
+}
+
+// Chọn vùng theo miền; vùng đã thuộc khối khác thì bị khóa
+function VungPicker({ all, value, onChange, takenBy, me }) {
+  if (!all.length) return <p className="small">Chưa có danh sách vùng. Hãy up thông tin NPP (Tên vùng, Tên miền) ở trang Up thông tin trước.</p>;
+  const byMien = {};
+  all.forEach(x => { const m = x.mien || '(Chưa rõ miền)'; (byMien[m] = byMien[m] || []).push(x.vung); });
+  const on = new Set(value.map(nv));
+  const free = v => takenBy[nv(v)] === undefined || takenBy[nv(v)] === me;
+  const toggle = v => onChange(on.has(nv(v)) ? value.filter(x => nv(x) !== nv(v)) : [...value, v]);
+  const toggleMien = m => {
+    const vs = byMien[m].filter(free), allOn = vs.length > 0 && vs.every(v => on.has(nv(v)));
+    onChange(allOn ? value.filter(x => !vs.some(v => nv(v) === nv(x))) : [...value, ...vs.filter(v => !on.has(nv(v)))]);
+  };
+  const known = new Set(all.map(x => nv(x.vung)));
+  const lost = value.filter(v => !known.has(nv(v)));
+  return <div className="picker" style={{ marginBottom: 10 }}>
+    {Object.keys(byMien).map(m => {
+      const vs = byMien[m].filter(free), allOn = vs.length > 0 && vs.every(v => on.has(nv(v)));
+      return <div key={m} style={{ marginBottom: 8 }}>
+        <div className="row" style={{ alignItems: 'center' }}><b>{m}</b>
+          <button type="button" className="link" onClick={() => toggleMien(m)}>{allOn ? 'Bỏ cả miền' : 'Chọn cả miền'}</button></div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 16px' }}>
+          {byMien[m].map(v => <label key={v} style={{ opacity: free(v) ? 1 : 0.5 }}>
+            <input type="checkbox" checked={on.has(nv(v))} disabled={!free(v)} onChange={() => toggle(v)} />{v}{free(v) ? '' : ' (đã chọn ở khối khác)'}</label>)}
+        </div>
+      </div>;
+    })}
+    {lost.length > 0 && <p className="small">Vùng không còn trong danh sách NPP: {lost.join(', ')}.{' '}
+      <button type="button" className="link" onClick={() => onChange(value.filter(x => known.has(nv(x))))}>Bỏ các vùng này</button></p>}
+    <span className="small">Đã chọn {value.length} vùng</span>
+  </div>;
+}
+
+// Phạm vi theo khu vực: các khối, mỗi khối là một nhóm vùng dùng chung ngưỡng và thưởng
+function KhuVucEditor({ q, setQs, vungs, loai }) {
+  const kv = q.kv || [];
+  const tpl = kv.find(b => b.con_lai) || q;
+  const setKv = list => setQs({ kv: list });
+  const upd = (i, patch) => setKv(kv.map((b, j) => j === i ? { ...b, ...patch } : b));
+  const takenBy = {};
+  kv.forEach((b, j) => (b.vung || []).forEach(v => { takenBy[nv(v)] = j; }));
+  const hasRest = kv.some(b => b.con_lai);
+  function addBlock() {
+    const nb = { vung: [], con_lai: false, ...copyRule(tpl) };
+    const at = kv.findIndex(b => b.con_lai);
+    setKv(at < 0 ? [...kv, nb] : [...kv.slice(0, at), nb, ...kv.slice(at)]);
+  }
+  function addRest() { setKv([...kv, { vung: [], con_lai: true, ...copyRule(tpl) }]); }
+  let n = 0;
+  return <div>
+    <p className="small">Mỗi khối là một nhóm vùng dùng chung một ngưỡng doanh số và mức thưởng. Mỗi vùng chỉ thuộc một khối. Vùng không thuộc khối nào sẽ KHÔNG áp dụng chương trình, trừ khi có khối "Tất cả vùng còn lại". Vùng của NPP lấy theo danh sách NPP.</p>
+    {kv.map((b, i) => {
+      if (!b.con_lai) n++;
+      return <div key={i} className="rule" style={{ marginBottom: 12 }}>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <b>{b.con_lai ? 'Tất cả vùng còn lại' : 'Khu vực ' + n}</b>
+          <button type="button" className="link" onClick={() => setKv(kv.filter((_, j) => j !== i))}>Xóa khối</button>
+        </div>
+        {b.con_lai
+          ? <p className="small">Áp dụng cho mọi vùng không nằm trong các khối khu vực khác.</p>
+          : <VungPicker all={vungs} value={b.vung || []} onChange={v => upd(i, { vung: v })} takenBy={takenBy} me={i} />}
+        <RuleFields r={b} set={patch => upd(i, patch)} loai={loai} />
+      </div>;
+    })}
+    <div className="row">
+      <button type="button" className="btn ghost" onClick={addBlock}>Thêm cài đặt cho khu vực khác</button>
+      {!hasRest && <button type="button" className="btn ghost" onClick={addRest}>Thêm khối "Tất cả vùng còn lại"</button>}
+    </div>
   </div>;
 }
 
@@ -226,6 +379,7 @@ export default function Page() {
   const [cat, setCat] = useState([]);
   const [tbs, setTbs] = useState([]);
   const [miens, setMiens] = useState([]);
+  const [vungs, setVungs] = useState([]);
   const [tong, setTong] = useState({});
   const [f, setF] = useState(EMPTY);
   const [nt, setNtState] = useState(NT0);
@@ -238,7 +392,8 @@ export default function Page() {
   const load = () => Promise.all([
     api('caidat.list'), api('caidat.pending'), api('sanpham.catalog'), api('thongbao.list'), api('npp.mien'),
     api('ngansach.tongct').catch(() => ({})),
-  ]).then(([a, b, c, d, e, g]) => { setList(a); setPending(b); setCat(c); setTbs(d); setMiens(e); setTong(g || {}); })
+    api('npp.vung').catch(() => []),
+  ]).then(([a, b, c, d, e, g, h]) => { setList(a); setPending(b); setCat(c); setTbs(d); setMiens(e); setTong(g || {}); setVungs(Array.isArray(h) ? h : []); })
     .catch(e => setMsg(e.message));
   useEffect(() => { load(); }, []);
 
@@ -251,12 +406,24 @@ export default function Page() {
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
   const setQ = (k, v) => setF(p => ({ ...p, quy_dinh: { ...p.quy_dinh, [k]: v } }));
   const setQs = obj => setF(p => ({ ...p, quy_dinh: { ...p.quy_dinh, ...obj } }));
-  const setQuy = (k, v) => setQ('quy', { ...f.quy_dinh.quy, [k]: v });
-  const setMuc = (i, k, v) => setQuy('muc', f.quy_dinh.quy.muc.map((m, j) => j === i ? { ...m, [k]: v } : m));
   const setNt = (k, v) => setNtState(p => ({ ...p, [k]: v }));
   // Đổi phân loại: giữ nguyên mốc thời gian đã chọn
   const pickLoai = l => setF(p => ({ ...p, phan_loai: l, quy_dinh: { ...defaults(l), tu_ngay: p.quy_dinh.tu_ngay || '', den_ngay: p.quy_dinh.den_ngay || '' } }));
   const startNew = (ma = '') => { setF({ ...EMPTY, ma_ct: ma }); setNtState({ ...NT0, tb_id: ownerId[ma] || '' }); setEditing(false); setMsg(''); setNote(''); };
+
+  // Đổi phạm vi áp dụng (CTTL): quy định đang nhập thành khối "Tất cả vùng còn lại"
+  function pickPhamVi(k) {
+    const cur = f.quy_dinh;
+    if (k === 'kv') {
+      if (cur.phamvi === 'kv') return;
+      setQs({ phamvi: 'kv', kv: [{ vung: [], con_lai: true, ...copyRule(cur) }] });
+    } else {
+      if (cur.phamvi !== 'kv') return;
+      if ((cur.kv || []).length > 1 && !confirm('Chuyển về Toàn quốc sẽ bỏ các khối khu vực đã nhập. Tiếp tục?')) return;
+      const first = (cur.kv || []).find(b => b.con_lai) || (cur.kv || [])[0];
+      setQs({ phamvi: 'qg', kv: [], ...(first ? copyRule(first) : {}) });
+    }
+  }
 
   // Sửa mã CT: nạp luôn ngân sách đã nhập của mã CT này
   async function edit(c) {
@@ -279,9 +446,6 @@ export default function Page() {
   const q = f.quy_dinh;
   const tu = q.tu_ngay || '', den = q.den_ngay || '';
   const badRange = tu && den && den < tu;
-  // Đơn vị tính mức thưởng quý: chọn riêng (q.quy.dv) hoặc cùng đơn vị với điều kiện tháng
-  const quyDv = (q.quy && q.quy.dv) || q.ds_dv || 'vnd';
-  const quyTen = quyDv === 'vnd' ? 'VNĐ (doanh số)' : DVN[quyDv];
 
   // Khoảng tháng của bảng ngân sách: mốc của mã CT; chưa có thì dùng thời gian của thông báo đã chọn
   const useTb = nt.mode === 'co' && chosenTb;
@@ -304,6 +468,8 @@ export default function Page() {
     if (badRange) return setMsg('Thời gian áp dụng không hợp lệ: "đến ngày" phải sau hoặc bằng "từ ngày".');
     const errQua = f.cach_tinh === 'tay' ? '' : checkQua(f.quy_dinh, f.phan_loai, catCodes);
     if (errQua) return setMsg(errQua);
+    const errKv = f.cach_tinh === 'tay' ? '' : checkKv(f.quy_dinh);
+    if (errKv) return setMsg(errKv);
     if (f.phan_loai === 'CTTB' && f.cach_tinh !== 'tay' && f.quy_dinh.co_cttl && !(f.quy_dinh.cttl || []).length)
       return setMsg('Đã tick "Có tham gia CTTL" nhưng chưa chọn CTTL nào. Hãy chọn ít nhất một CTTL trong bảng.');
     if (nt.mode === 'co' && !nt.tb_id) return setMsg('Hãy chọn thông báo, hoặc chọn "Tạo thông báo mới" / "Chưa gán".');
@@ -338,7 +504,7 @@ export default function Page() {
         (nt.mode !== 'khong' && nt.loaded ? (ngansach.length ? ', kèm ngân sách riêng của mã CT.' : '. Mã CT này chưa có ngân sách.') : '.') +
         (f.phan_loai === 'CT nền' ? ' Nếu file 5.1 đã up trước đó, hãy up lại để tính theo dòng "Hàng KM".' : '') +
         (f.phan_loai === 'CTTB' ? ' Hãy up lại 7.2, 2.2 (và 5.4 nếu có tick CTTL) của tháng rồi bấm Tính lại.' : '') +
-        (isTL(f.phan_loai) && f.quy_dinh.quy && f.quy_dinh.quy.bat ? ' Thưởng quý chỉ tính ở tháng 3, 6, 9, 12: vào Dữ liệu tháng của tháng cuối quý và bấm Tính lại.' : ''));
+        (f.phan_loai === 'CTTL' ? ' Hãy bấm Tính lại tháng ở tab Dữ liệu tháng (và up lại 2.2 nếu đổi sản phẩm).' : ''));
       setF(EMPTY); setNtState(NT0); setEditing(false); setNote('');
       load();
     } catch (e) {
@@ -356,6 +522,7 @@ export default function Page() {
   const shown = list.filter(c => (c.ma_ct + ' ' + c.ten_viet_tat + ' ' + c.phan_loai).toLowerCase().includes(search.toLowerCase()));
   const ready = f.phan_loai && f.cach_tinh;
   const showBud = ready && (nt.mode === 'moi' || (nt.mode === 'co' && chosenTb));
+  const kvMode = f.phan_loai === 'CTTL' && q.phamvi === 'kv';
 
   return (
     <>
@@ -424,27 +591,20 @@ export default function Page() {
                 : <p className="small">Không tick: chỉ cần khách ở 7.2 đạt doanh số (file 2.2) và đạt trưng bày.</p>}
             </>}
             {f.phan_loai !== 'CTTB' && <p className="small">NPP đạt ngưỡng doanh số của danh mục sản phẩm thì được thưởng.</p>}
-            <div className="line">Doanh số <Sel value={q.ds_op} onChange={v => setQ('ds_op', v)} opts={OPS} />
-              <input type="number" value={q.ds_so} onChange={e => setQ('ds_so', e.target.value)} /><Sel value={q.ds_dv} onChange={v => setQ('ds_dv', v)} opts={DV_MUA} /></div>
-            <div className="line">Thưởng <Sel value={q.thuong_kieu} onChange={v => setQ('thuong_kieu', v)} opts={[['tien', 'Số tiền'], ['pt', '% doanh số']]} />
-              <input type="number" value={q.thuong_so} onChange={e => setQ('thuong_so', e.target.value)} />{q.thuong_kieu === 'pt' ? '%' : 'VNĐ'}</div>
+
+            <p className="small" style={{ margin: '0 0 8px' }}>Sản phẩm tính doanh số (dùng chung cho mọi khu vực):</p>
             <SpPicker all={cat} value={q.sp || []} onChange={v => setQ('sp', v)} />
-            <label className="line"><input type="checkbox" checked={!!q.quy?.bat} onChange={e => setQuy('bat', e.target.checked)} />Có thưởng quý</label>
-            {q.quy?.bat && <>
-              <div className="line">Mức thưởng quý tính theo:
-                <Sel value={q.quy.dv || ''} onChange={v => setQuy('dv', v)}
-                  opts={[['', 'Cùng đơn vị với điều kiện tháng (' + (q.ds_dv === 'vnd' ? 'doanh số VNĐ' : DVN[q.ds_dv]) + ')'],
-                    ['thung', 'Sản lượng: thùng'], ['le', 'Sản lượng: lẻ'], ['loc', 'Sản lượng: lốc'], ['vnd', 'Doanh số (VNĐ)']]} /></div>
-              <p className="small">Cộng 3 tháng của quý trên danh mục sản phẩm đã chọn rồi so với từng mức (tính theo {quyTen}). NPP nhận mức cao nhất đạt được. Thưởng theo % là % của tổng doanh số 3 tháng.</p>
-              {q.quy.muc.map((m, i) => <div className="line" key={i}>Mức {i + 1}: từ
-                <input type="number" value={m.nguong} onChange={e => setMuc(i, 'nguong', e.target.value)} />{quyTen}
-                {quyDv === 'vnd' && m.nguong !== '' && <span className="small">(= {money(m.nguong)} VNĐ)</span>} thưởng
-                <Sel value={m.kieu} onChange={v => setMuc(i, 'kieu', v)} opts={[['tien', 'Số tiền'], ['pt', '%']]} />
-                <input type="number" value={m.so} onChange={e => setMuc(i, 'so', e.target.value)} />
-                <button className="link" onClick={() => setQuy('muc', q.quy.muc.filter((_, j) => j !== i))}>Xóa</button></div>)}
-              <button className="btn ghost" onClick={() => setQuy('muc', [...q.quy.muc, { nguong: '', kieu: 'tien', so: '' }])}>Thêm mức</button>
-              {f.phan_loai === 'CTTB' && <label className="line" style={{ marginTop: 10 }}><input type="checkbox" checked={q.quy.tb3} onChange={e => setQuy('tb3', e.target.checked)} />Chỉ xét khi NPP đạt trưng bày đủ cả 3 tháng của quý</label>}
-            </>}
+
+            {f.phan_loai === 'CTTL' && <div className="line" style={{ marginTop: 12 }}>Phạm vi áp dụng:
+              <label><input type="radio" checked={q.phamvi !== 'kv'} onChange={() => pickPhamVi('qg')} /> Toàn quốc</label>
+              <label><input type="radio" checked={q.phamvi === 'kv'} onChange={() => pickPhamVi('kv')} /> Theo khu vực (chọn vùng)</label>
+            </div>}
+
+            <div style={{ marginTop: 10 }}>
+              {kvMode
+                ? <KhuVucEditor q={q} setQs={setQs} vungs={vungs} loai={f.phan_loai} />
+                : <RuleFields r={q} set={setQs} loai={f.phan_loai} />}
+            </div>
           </div>}
 
           {ready && <div className="rule">
