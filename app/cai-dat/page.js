@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import './cd.css';
 import { api } from '../../lib/api';
-import BudgetGrid, { budgetCols, QG } from '../../components/BudgetGrid';
 
 const LOAI = ['CTKM', 'Ontop', 'CT nền', 'CTTL', 'CTTB', 'CT khác'];
 const OPS = ['>', '>=', '=', '<=', '<'];
@@ -15,7 +14,6 @@ const money = n => Math.round(Number(n || 0)).toLocaleString('de-DE');
 const isTL = l => l === 'CTTL' || l === 'CTTB';
 const dLabel = d => d ? d.split('-').reverse().join('/') : '';
 const EMPTY = { ma_ct: '', ten_viet_tat: '', phan_loai: '', cach_tinh: '', quy_dinh: { tu_ngay: '', den_ngay: '' } };
-const NT0 = { mode: 'co', tb_id: '', so_tb: '', ten: '', bud: 'vnd', cells: {}, gts: {}, scope: 'mien', sel: null, loaded: true };
 // quy.dv: đơn vị tính các mức thưởng quý ('' = cùng đơn vị với điều kiện tháng)
 const QUY0 = { bat: false, tb3: true, dv: '', muc: [{ nguong: '', kieu: 'tien', so: '' }] };
 
@@ -27,13 +25,6 @@ const copyRule = r => ({
   ds_op: r.ds_op, ds_so: r.ds_so, ds_dv: r.ds_dv, thuong_kieu: r.thuong_kieu, thuong_so: r.thuong_so,
   quy: JSON.parse(JSON.stringify(r.quy || QUY0)),
 });
-
-function months(a, b) {
-  if (!a || !b || a > b) return [];
-  const out = []; let [y, m] = a.split('-').map(Number); const [y2, m2] = b.split('-').map(Number);
-  while (y < y2 || (y === y2 && m <= m2)) { out.push(y + '-' + String(m).padStart(2, '0')); if (++m > 12) { m = 1; y++; } }
-  return out;
-}
 
 function defaults(loai) {
   if (isTL(loai)) return { ds_op: '>=', ds_so: '', ds_dv: 'vnd', sp: [], thuong_kieu: 'tien', thuong_so: '',
@@ -71,9 +62,21 @@ function packKv(q) {
   return { ...q, ...(first ? copyRule(first) : {}), phamvi: 'kv', kv };
 }
 
+// Mã trong file 5.4 (cho phép nhiều mã, ngăn bằng dấu phẩy)
+const codes54 = q => String(q.ma54txt != null ? q.ma54txt : (q.cttl || []).join(', ')).split(/[,;]+/).map(x => x.trim()).filter(Boolean);
+
 // Chuẩn bị quy định để lưu: bỏ dòng tặng trống, giữ tang_so/tang_dv theo dòng đầu (để các phần tính cũ vẫn chạy)
 function packQuy(q, loai) {
-  if (isTL(loai)) return q.phamvi === 'kv' ? packKv(q) : { ...q, phamvi: 'qg', kv: [] };
+  if (isTL(loai)) {
+    const r = q.phamvi === 'kv' ? packKv(q) : { ...q, phamvi: 'qg', kv: [] };
+    if (loai === 'CTTB') {
+      r.ma72 = String(q.ma72 || '').trim();
+      r.cttl = codes54(q);
+      r.co_cttl = r.cttl.length > 0;
+      delete r.ma54; delete r.ma54txt;
+    }
+    return r;
+  }
   const o = { ...q };
   const lt = loai === 'CT nền' ? 'hang' : (o.tang_loai || 'hang');
   o.tang_loai = lt;
@@ -159,7 +162,8 @@ function summary(c) {
     }
     let s = 'Doanh số ' + q.ds_op + ' ' + money(q.ds_so) + ' ' + DVN[q.ds_dv] + ', thưởng ' + reward(q.thuong_kieu, q.thuong_so) + ', ' + sp + ' SP';
     if (c.phan_loai === 'CTTB') {
-      const dau = q.co_cttl ? 'Khách trong 5.4 của CTTL ' + ((q.cttl || []).join(', ') || '…') + ' (phải có ở 7.2), đạt trưng bày và ' : 'Khách ở 7.2 đạt trưng bày và ';
+      const m72 = q.ma72 || c.ma_ct;
+      const dau = 'Khách ở 7.2 (mã ' + m72 + ')' + (q.co_cttl ? ', có trong 5.4 (mã ' + (q.cttl || []).join(', ') + ')' : '') + ', đạt trưng bày và ';
       s = dau + s.charAt(0).toLowerCase() + s.slice(1);
     }
     if (q.quy && q.quy.bat) s += '. Có thưởng quý ' + q.quy.muc.length + ' mức' + (q.quy.dv ? ' (tính theo ' + DVN[q.quy.dv] + ')' : '');
@@ -196,22 +200,6 @@ function SpPicker({ all, value, onChange }) {
       <span className="small">Đã chọn {value.length} sản phẩm</span>
     </div>
   );
-}
-
-// Bảng chọn các CTTL đã cài đặt (dùng cho CTTB có tham gia CTTL)
-function CttlPicker({ all, value, onChange }) {
-  if (!all.length) return <p className="small">Chưa có CTTL nào được cài đặt. Hãy cài đặt CTTL trước (mã CT của CTTL phải trùng "Mã CTTL" trong file 5.4).</p>;
-  const set = new Set(value);
-  const toggle = m => onChange(set.has(m) ? value.filter(x => x !== m) : [...value, m]);
-  return <div style={{ overflowX: 'auto', marginBottom: 10 }}>
-    <table>
-      <thead><tr><th></th><th>Mã CTTL</th><th>Tên viết tắt</th><th>Quy định</th></tr></thead>
-      <tbody>{all.map(c => <tr key={c.ma_ct}>
-        <td><input type="checkbox" checked={set.has(c.ma_ct)} onChange={() => toggle(c.ma_ct)} /></td>
-        <td>{c.ma_ct}</td><td>{c.ten_viet_tat}</td><td className="small">{summary(c)}</td></tr>)}</tbody>
-    </table>
-    <span className="small">Đã chọn {value.length} CTTL. Khách phải có trong file 5.4 của các CTTL này (và có ở file 7.2) mới được xét.</span>
-  </div>;
 }
 
 // Các trường quy định riêng: ngưỡng doanh số, mức thưởng, thưởng quý. Dùng cho quy định toàn quốc và cho từng khối khu vực.
@@ -377,41 +365,33 @@ export default function Page() {
   const [list, setList] = useState([]);
   const [pending, setPending] = useState([]);
   const [cat, setCat] = useState([]);
-  const [tbs, setTbs] = useState([]);
-  const [miens, setMiens] = useState([]);
   const [vungs, setVungs] = useState([]);
-  const [tong, setTong] = useState({});
+  const [nhoms, setNhoms] = useState([]);
+  const [tenNhom, setTenNhom] = useState('');
   const [f, setF] = useState(EMPTY);
-  const [nt, setNtState] = useState(NT0);
   const [editing, setEditing] = useState(false);
   const [search, setSearch] = useState('');
   const [msg, setMsg] = useState('');
-  const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
 
   const load = () => Promise.all([
-    api('caidat.list'), api('caidat.pending'), api('sanpham.catalog'), api('thongbao.list'), api('npp.mien'),
-    api('ngansach.tongct').catch(() => ({})),
+    api('caidat.list'), api('caidat.pending'), api('sanpham.catalog'), api('nhom.list'),
     api('npp.vung').catch(() => []),
-  ]).then(([a, b, c, d, e, g, h]) => { setList(a); setPending(b); setCat(c); setTbs(d); setMiens(e); setTong(g || {}); setVungs(Array.isArray(h) ? h : []); })
+  ]).then(([a, b, c, d, e]) => { setList(a); setPending(b); setCat(c); setNhoms(d); setVungs(Array.isArray(e) ? e : []); })
     .catch(e => setMsg(e.message));
   useEffect(() => { load(); }, []);
 
-  const ownerId = {}, ownerNo = {};
-  tbs.forEach(t => t.ma_ct.forEach(m => { ownerId[m] = t.id; ownerNo[m] = t.so_tb; }));
-  const gocTb = tbs.filter(t => !t.goc_id && !t.an).sort((a, b) => a.tao_luc < b.tao_luc ? 1 : -1);
-  const chosenTb = tbs.find(t => t.id === nt.tb_id);
+  const tenCua = id => (nhoms.find(n => n.id === id) || {}).ten;
   const catCodes = new Set(cat.map(p => String(p.ma_sp)));
 
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
   const setQ = (k, v) => setF(p => ({ ...p, quy_dinh: { ...p.quy_dinh, [k]: v } }));
   const setQs = obj => setF(p => ({ ...p, quy_dinh: { ...p.quy_dinh, ...obj } }));
-  const setNt = (k, v) => setNtState(p => ({ ...p, [k]: v }));
-  // Đổi phân loại: giữ nguyên mốc thời gian đã chọn
-  const pickLoai = l => setF(p => ({ ...p, phan_loai: l, quy_dinh: { ...defaults(l), tu_ngay: p.quy_dinh.tu_ngay || '', den_ngay: p.quy_dinh.den_ngay || '' } }));
-  const startNew = (ma = '') => { setF({ ...EMPTY, ma_ct: ma }); setNtState({ ...NT0, tb_id: ownerId[ma] || '' }); setEditing(false); setMsg(''); setNote(''); };
+  // Đổi phân loại: giữ nguyên nhóm và mốc thời gian đã chọn
+  const pickLoai = l => setF(p => ({ ...p, phan_loai: l, quy_dinh: { ...defaults(l), nhom: p.quy_dinh.nhom || '', tu_ngay: p.quy_dinh.tu_ngay || '', den_ngay: p.quy_dinh.den_ngay || '' } }));
+  const startNew = (ma = '') => { setF({ ...EMPTY, ma_ct: ma }); setEditing(false); setMsg(''); };
 
-  // Đổi phạm vi áp dụng (CTTL): quy định đang nhập thành khối "Tất cả vùng còn lại"
+  // Đổi phạm vi áp dụng (CTTL, CTTB): quy định đang nhập thành khối "Tất cả vùng còn lại"
   function pickPhamVi(k) {
     const cur = f.quy_dinh;
     if (k === 'kv') {
@@ -425,43 +405,23 @@ export default function Page() {
     }
   }
 
-  // Sửa mã CT: nạp luôn ngân sách đã nhập của mã CT này
-  async function edit(c) {
+  function edit(c) {
     setF({ ...c, quy_dinh: { tu_ngay: '', den_ngay: '', ...upgrade(c.quy_dinh, c.phan_loai) } });
-    setEditing(true); setMsg(''); setNote(''); window.scrollTo(0, 0);
-    const tbId = ownerId[c.ma_ct] || '';
-    const base = { ...NT0, mode: tbId ? 'co' : 'khong', tb_id: tbId, loaded: !tbId };
-    setNtState(base);
-    if (!tbId) return;
+    setEditing(true); setMsg(''); window.scrollTo(0, 0);
+  }
+
+  async function addNhom() {
+    if (!tenNhom.trim()) return setMsg('Hãy nhập tên nhóm mới.');
     try {
-      const r = await api('ngansach.ct', { ma_ct: c.ma_ct });
-      const cells = {}; let bud = 'vnd';
-      r.rows.forEach(x => { if (x.so_suat !== '') bud = 'suat'; cells[x.thang + '|' + x.mien] = x.so_suat !== '' ? x.so_suat : x.so_tien; });
-      const scope = r.rows.some(x => x.mien === QG) ? 'qg' : 'mien';
-      const used = [...new Set(r.rows.map(x => x.mien))].filter(x => x !== QG);
-      setNtState({ ...base, bud, cells, scope, sel: scope === 'mien' && used.length ? used : null, loaded: true });
-    } catch (e) { setNote('Chưa nạp được ngân sách cũ của mã CT này (' + e.message + '). Lưu lúc này sẽ KHÔNG đổi ngân sách.'); }
+      const id = await api('nhom.save', { ten: tenNhom.trim() });
+      setNhoms(await api('nhom.list'));
+      setQ('nhom', id); setTenNhom(''); setMsg('');
+    } catch (e) { setMsg('Lỗi: ' + e.message); }
   }
 
   const q = f.quy_dinh;
   const tu = q.tu_ngay || '', den = q.den_ngay || '';
   const badRange = tu && den && den < tu;
-
-  // Khoảng tháng của bảng ngân sách: mốc của mã CT; chưa có thì dùng thời gian của thông báo đã chọn
-  const useTb = nt.mode === 'co' && chosenTb;
-  const bTu = tu && den ? tu : (useTb ? chosenTb.tu_ngay : '');
-  const bDen = tu && den ? den : (useTb ? chosenTb.den_ngay : '');
-  const ms = nt.mode === 'khong' ? [] : months(bTu.slice(0, 7), bDen.slice(0, 7));
-  const cols = budgetCols(nt.scope, nt.sel, miens);
-  const cell = (m, c) => nt.cells[m + '|' + c] || '';
-
-  // Quy đổi giá trị 1 suất theo quy định đang nhập; API trả về lý do cụ thể nếu không quy đổi được
-  useEffect(() => {
-    if (nt.mode === 'khong' || nt.bud !== 'suat' || !f.phan_loai || !ms.length) return;
-    api('ngansach.suatquy', { phan_loai: f.phan_loai, quy_dinh: f.quy_dinh, months: ms })
-      .then(r => { setNt('gts', r.gia); setNote(r.ly_do || ''); })
-      .catch(e => { setNt('gts', {}); setNote(e.message); });
-  }, [nt.mode, nt.bud, f.phan_loai, JSON.stringify(f.quy_dinh), ms.join(',')]);
 
   async function save() {
     if (!f.ma_ct.trim() || !f.phan_loai || !f.cach_tinh) return setMsg('Cần nhập mã CT, chọn phân loại và cách tính.');
@@ -470,47 +430,17 @@ export default function Page() {
     if (errQua) return setMsg(errQua);
     const errKv = f.cach_tinh === 'tay' ? '' : checkKv(f.quy_dinh);
     if (errKv) return setMsg(errKv);
-    if (f.phan_loai === 'CTTB' && f.cach_tinh !== 'tay' && f.quy_dinh.co_cttl && !(f.quy_dinh.cttl || []).length)
-      return setMsg('Đã tick "Có tham gia CTTL" nhưng chưa chọn CTTL nào. Hãy chọn ít nhất một CTTL trong bảng.');
-    if (nt.mode === 'co' && !nt.tb_id) return setMsg('Hãy chọn thông báo, hoặc chọn "Tạo thông báo mới" / "Chưa gán".');
-    if (nt.mode === 'moi' && (!nt.so_tb.trim() || !nt.ten.trim())) return setMsg('Thông báo mới cần có số TB và tên.');
-    if (nt.mode === 'moi' && (!tu || !den)) return setMsg('Tạo thông báo mới cần điền Thời gian áp dụng (từ ngày, đến ngày) ở phía trên.');
     const ma = f.ma_ct.trim();
-    const ngansach = [];
-    if (nt.mode !== 'khong') {
-      ms.forEach(m => cols.forEach(c => {
-        const v = cell(m, c); if (v === '') return;
-        ngansach.push(nt.bud === 'vnd'
-          ? { thang: m, mien: c, so_tien: Number(v), so_suat: '', gia_tri_suat: '', ma_ct_chuan: '' }
-          : { thang: m, mien: c, so_tien: Math.round(Number(v) * (nt.gts[m] || 0)), so_suat: Number(v), gia_tri_suat: nt.gts[m] || 0, ma_ct_chuan: ma });
-      }));
-      if (nt.bud === 'suat' && ms.some(m => cols.some(c => cell(m, c) !== '') && nt.gts[m] == null))
-        return setMsg('Chưa quy đổi được số suất sang VNĐ: ' + (note || 'hãy nhập VNĐ.'));
-    }
     setBusy(true); setMsg('');
-    let saved = false;
     try {
       await api('caidat.save', { ...f, quy_dinh: packQuy(f.quy_dinh, f.phan_loai), ma_ct: ma, isNew: !editing });
-      saved = true;
-      let tbId = nt.tb_id;
-      if (nt.mode === 'moi') {
-        tbId = await api('thongbao.save', { tb: { id: '', so_tb: nt.so_tb.trim(), ten: nt.ten.trim(), noi_dung: '', hinh_thuc: '', tu_ngay: tu, den_ngay: den, goc_id: '' }, ma_ct: [] });
-      }
-      if (nt.mode !== 'khong' && tbId) {
-        await api('thongbao.assign', { ma_ct: ma, tb_id: tbId });
-        if (nt.loaded) await api('ngansach.setct', { tb_id: tbId, ma_ct: ma, rows: ngansach });
-      }
-      setMsg('Đã lưu ' + ma + (nt.mode === 'moi' ? ', đã tạo thông báo ' + nt.so_tb + ' và gán mã CT' : nt.mode === 'co' ? ' và gán vào thông báo ' + (chosenTb ? chosenTb.so_tb : '') : '') +
-        (nt.mode !== 'khong' && nt.loaded ? (ngansach.length ? ', kèm ngân sách riêng của mã CT.' : '. Mã CT này chưa có ngân sách.') : '.') +
+      setMsg('Đã lưu ' + ma + '.' +
         (f.phan_loai === 'CT nền' ? ' Nếu file 5.1 đã up trước đó, hãy up lại để tính theo dòng "Hàng KM".' : '') +
-        (f.phan_loai === 'CTTB' ? ' Hãy up lại 7.2, 2.2 (và 5.4 nếu có tick CTTL) của tháng rồi bấm Tính lại.' : '') +
+        (f.phan_loai === 'CTTB' ? ' Hãy up lại 7.2, 2.2 (và 5.4 nếu có nhập mã 5.4) của tháng rồi bấm Tính lại.' : '') +
         (f.phan_loai === 'CTTL' ? ' Hãy bấm Tính lại tháng ở tab Dữ liệu tháng (và up lại 2.2 nếu đổi sản phẩm).' : ''));
-      setF(EMPTY); setNtState(NT0); setEditing(false); setNote('');
+      setF(EMPTY); setEditing(false);
       load();
-    } catch (e) {
-      if (saved) { setEditing(true); setMsg('Đã lưu quy định mã CT, nhưng chưa xong phần thông báo hoặc ngân sách: ' + e.message + '. Sửa lại rồi bấm Lưu để thử tiếp.'); load(); }
-      else setMsg('Lỗi: ' + e.message);
-    }
+    } catch (e) { setMsg('Lỗi: ' + e.message); }
     setBusy(false);
   }
   async function del(c) {
@@ -521,14 +451,13 @@ export default function Page() {
   const nen = f.phan_loai === 'CT nền';
   const shown = list.filter(c => (c.ma_ct + ' ' + c.ten_viet_tat + ' ' + c.phan_loai).toLowerCase().includes(search.toLowerCase()));
   const ready = f.phan_loai && f.cach_tinh;
-  const showBud = ready && (nt.mode === 'moi' || (nt.mode === 'co' && chosenTb));
-  const kvMode = f.phan_loai === 'CTTL' && q.phamvi === 'kv';
+  const kvMode = isTL(f.phan_loai) && q.phamvi === 'kv';
 
   return (
     <>
       <div className="hero" style={{ background: 'var(--peach)' }}>
         <h1>Cài đặt chương trình</h1>
-        <p>Cài mã CT, quy định mua và tặng, thời gian áp dụng, thông báo và ngân sách riêng của mã CT trong một lần.</p>
+        <p>Cài mã CT, chọn nhóm, quy định mua và tặng, thời gian áp dụng. Ngân sách nhập theo nhóm.</p>
       </div>
 
       {pending.length > 0 && <>
@@ -549,13 +478,22 @@ export default function Page() {
           </div>
 
           <div className="rule">
+            <h3>Nhóm chương trình (để theo dõi ngân sách)</h3>
+            <div className="line">
+              <Sel value={q.nhom || ''} onChange={v => setQ('nhom', v)} opts={[['', 'Chưa phân nhóm'], ...nhoms.map(n => [n.id, n.ten])]} />
+              <input type="text" placeholder="Tên nhóm mới" value={tenNhom} onChange={e => setTenNhom(e.target.value)} />
+              <button type="button" className="btn ghost" onClick={addNhom}>Tạo nhóm</button>
+            </div>
+          </div>
+
+          <div className="rule">
             <h3>Thời gian áp dụng</h3>
             <div className="f2">
               <label className="f"><span>Từ ngày</span><input type="date" value={tu} onChange={e => setQ('tu_ngay', e.target.value)} /></label>
               <label className="f"><span>Đến ngày</span><input type="date" value={den} onChange={e => setQ('den_ngay', e.target.value)} /></label>
             </div>
             {badRange && <p className="small" style={{ color: '#9b3b4f' }}>"Đến ngày" đang trước "Từ ngày".</p>}
-            <p className="small">Không bắt buộc. Nếu chọn "Tạo thông báo mới" bên dưới thì thông báo dùng đúng thời gian này, và bảng ngân sách theo tháng cũng dựa vào đây.</p>
+            <p className="small">Không bắt buộc.</p>
           </div>
 
           {ready && !isTL(f.phan_loai) && <div className="rule">
@@ -580,71 +518,30 @@ export default function Page() {
           {ready && isTL(f.phan_loai) && <div className="rule">
             <h3>{f.phan_loai === 'CTTB' ? 'Trưng bày và doanh số' : 'Tích lũy doanh số'}</h3>
             {f.phan_loai === 'CTTB' && <>
-              <p className="small">CTTB tính theo KHÁCH: khách ở file 7.2 (mã CTTB trùng mã CT) phải đạt doanh số (file 2.2, cộng theo Mã KH) rồi đạt trưng bày (cột Trade chấm = Dat) mới được thưởng.</p>
-              <label className="line"><input type="checkbox" checked={!!q.co_cttl}
-                onChange={e => setQs({ co_cttl: e.target.checked, cttl: e.target.checked ? (q.cttl || []) : [] })} />Có tham gia CTTL</label>
-              {q.co_cttl
-                ? <>
-                  <p className="small">Có tick: lấy khách trong file 5.4 của các CTTL được chọn, khách phải có ở cả 5.4 và 7.2 rồi mới xét doanh số và trưng bày. Chọn CTTL đã cài đặt:</p>
-                  <CttlPicker all={list.filter(c => c.phan_loai === 'CTTL')} value={q.cttl || []} onChange={v => setQ('cttl', v)} />
-                </>
-                : <p className="small">Không tick: chỉ cần khách ở 7.2 đạt doanh số (file 2.2) và đạt trưng bày.</p>}
+              <p className="small">CTTB tính theo KHÁCH: khách ở file 7.2 phải đạt doanh số (file 2.2, cộng theo Mã KH) rồi đạt trưng bày (cột Trade chấm = Dat) mới được thưởng.</p>
+              <div className="f2">
+                <label className="f"><span>Mã trong file 7.2 (trống = dùng mã CT)</span>
+                  <input type="text" value={q.ma72 || ''} onChange={e => setQ('ma72', e.target.value)} /></label>
+                <label className="f"><span>Mã trong file 5.4 (trống = không xét 5.4)</span>
+                  <input type="text" value={q.ma54txt != null ? q.ma54txt : (q.cttl || []).join(', ')} onChange={e => setQs({ ma54txt: e.target.value, co_cttl: !!e.target.value.trim() })} /></label>
+              </div>
+              <p className="small">Có mã 5.4 thì khách phải có ở cả 5.4 và 7.2. Đổi mã 5.4 thì up lại file 5.4.</p>
             </>}
             {f.phan_loai !== 'CTTB' && <p className="small">NPP đạt ngưỡng doanh số của danh mục sản phẩm thì được thưởng.</p>}
 
             <p className="small" style={{ margin: '0 0 8px' }}>Sản phẩm tính doanh số (dùng chung cho mọi khu vực):</p>
             <SpPicker all={cat} value={q.sp || []} onChange={v => setQ('sp', v)} />
 
-            {f.phan_loai === 'CTTL' && <div className="line" style={{ marginTop: 12 }}>Phạm vi áp dụng:
+            <div className="line" style={{ marginTop: 12 }}>Phạm vi áp dụng:
               <label><input type="radio" checked={q.phamvi !== 'kv'} onChange={() => pickPhamVi('qg')} /> Toàn quốc</label>
               <label><input type="radio" checked={q.phamvi === 'kv'} onChange={() => pickPhamVi('kv')} /> Theo khu vực (chọn vùng)</label>
-            </div>}
+            </div>
 
             <div style={{ marginTop: 10 }}>
               {kvMode
                 ? <KhuVucEditor q={q} setQs={setQs} vungs={vungs} loai={f.phan_loai} />
                 : <RuleFields r={q} set={setQs} loai={f.phan_loai} />}
             </div>
-          </div>}
-
-          {ready && <div className="rule">
-            <h3>Thông báo áp dụng và ngân sách riêng của mã CT</h3>
-            <div className="line">
-              <label><input type="radio" checked={nt.mode === 'co'} onChange={() => setNt('mode', 'co')} /> Chọn thông báo có sẵn</label>
-              <label><input type="radio" checked={nt.mode === 'moi'} onChange={() => setNt('mode', 'moi')} /> Tạo thông báo mới</label>
-              <label><input type="radio" checked={nt.mode === 'khong'} onChange={() => setNt('mode', 'khong')} /> Chưa gán</label>
-            </div>
-
-            {nt.mode === 'co' && <>
-              <select value={nt.tb_id} onChange={e => setNt('tb_id', e.target.value)} style={{ width: '100%' }}>
-                <option value="">Chọn thông báo</option>
-                {gocTb.map(t => <option key={t.id} value={t.id}>{t.so_tb} {t.ten} ({dLabel(t.tu_ngay)} - {dLabel(t.den_ngay)})</option>)}
-              </select>
-              {chosenTb && <>
-                <p className="small">Thời gian của thông báo: <b>{dLabel(chosenTb.tu_ngay)} - {dLabel(chosenTb.den_ngay)}</b>. Tổng ngân sách của thông báo hiện tại (gồm cả các mã CT khác): <b>{money(chosenTb.ngan_sach)}</b> VNĐ. Mỗi mã CT chỉ thuộc một thông báo.</p>
-                <button type="button" className="btn ghost" onClick={() => setF(p => ({ ...p, quy_dinh: { ...p.quy_dinh, tu_ngay: chosenTb.tu_ngay, den_ngay: chosenTb.den_ngay } }))}>Dùng thời gian của thông báo</button>
-              </>}
-              {gocTb.length === 0 && <p className="small">Chưa có thông báo nào, hãy chọn "Tạo thông báo mới".</p>}
-            </>}
-
-            {nt.mode === 'moi' && <>
-              <div className="f2">
-                <label className="f"><span>Số thông báo</span><input type="text" value={nt.so_tb} onChange={e => setNt('so_tb', e.target.value)} /></label>
-                <label className="f"><span>Tên chương trình</span><input type="text" value={nt.ten} onChange={e => setNt('ten', e.target.value)} /></label>
-              </div>
-              <p className="small">Thời gian chạy của thông báo: {tu && den ? <b>{dLabel(tu)} - {dLabel(den)}</b> : 'chưa điền, hãy điền ở mục "Thời gian áp dụng" phía trên'}.</p>
-            </>}
-
-            {showBud && <>
-              <div className="line" style={{ marginTop: 10 }}>Ngân sách A&P của mã CT <b>{f.ma_ct || 'này'}</b>:
-                <label><input type="radio" checked={nt.bud === 'vnd'} onChange={() => setNt('bud', 'vnd')} /> Nhập VNĐ</label>
-                <label><input type="radio" checked={nt.bud === 'suat'} onChange={() => setNt('bud', 'suat')} /> Nhập số suất (quy đổi theo quy định của mã CT này)</label>
-              </div>
-              {note && <div className="msg">{note}</div>}
-              <BudgetGrid ms={ms} miens={miens} scope={nt.scope} setScope={v => setNt('scope', v)} sel={nt.sel} setSel={v => setNt('sel', v)}
-                mode={nt.bud} cells={nt.cells} setCells={v => setNt('cells', v)} gts={nt.gts} />
-              <p className="small">Đây là ngân sách riêng của mã CT. Ngân sách của thông báo bằng tổng ngân sách các mã CT nằm trong nó. Có thể để trống rồi nhập sau bằng cách sửa mã CT.</p>
-            </>}
           </div>}
 
           <div className="row">
@@ -661,13 +558,12 @@ export default function Page() {
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <b>{c.ma_ct}{c.ten_viet_tat ? ' ' + c.ten_viet_tat : ''}</b>
               <span><span className="tag">{c.phan_loai === 'CT khác' && c.quy_dinh.ten_loai ? c.quy_dinh.ten_loai : c.phan_loai}</span> <span className="tag">{c.cach_tinh === 'tay' ? 'Nhập tay' : 'Hệ thống'}</span>
-                {ownerNo[c.ma_ct] ? <span className="tag" style={{ background: 'var(--mint)' }}>TB {ownerNo[c.ma_ct]}</span> : <span className="tag" style={{ background: 'var(--butter)' }}>Chưa gán TB</span>}
-                {tong[c.ma_ct] ? <span className="tag" style={{ background: 'var(--sky)' }}>NS {money(tong[c.ma_ct])}</span> : null}</span>
+                <span className="tag" style={{ background: tenCua(c.quy_dinh.nhom) ? 'var(--mint)' : 'var(--butter)' }}>{tenCua(c.quy_dinh.nhom) || 'Chưa phân nhóm'}</span></span>
             </div>
             <p className="small" style={{ margin: '8px 0' }}>{summary(c)}</p>
             <button className="link" onClick={() => edit(c)}>Sửa</button><button className="link" onClick={() => del(c)}>Xóa</button>
           </div>)}
-          <p className="small">Xem và sửa chi phí tay, PDF ở tab <Link href="/cai-dat/thong-bao" style={{ color: 'var(--violet)' }}>Thông báo, ngân sách, vùng miền</Link>.</p>
+          <p className="small">Nhập ngân sách và chi phí tay ở trang <Link href="/cai-dat/thong-bao" style={{ color: 'var(--violet)' }}>Ngân sách nhóm</Link>.</p>
         </section>
       </div>
     </>
