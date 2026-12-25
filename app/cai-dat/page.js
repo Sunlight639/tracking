@@ -5,6 +5,8 @@ import './cd.css';
 import { api } from '../../lib/api';
 
 const LOAI = ['CTKM', 'Ontop', 'CT nền', 'CTTL', 'CTTB', 'CT khác'];
+// Shop sữa được lưu là 'CTTB' để các phần tính cũ vẫn chạy, chỉ đổi tên hiển thị
+const tenLoai = l => l === 'CTTB' ? 'Shop sữa' : l;
 const OPS = ['>', '>=', '=', '<=', '<'];
 const DV_MUA = [['thung', 'thùng'], ['le', 'lẻ (hộp/túi/cây)'], ['loc', 'lốc'], ['vnd', 'VNĐ']];
 const DV_QUA = [['thung', 'thùng'], ['le', 'lẻ (hộp/túi/cây)'], ['loc', 'lốc']];
@@ -366,8 +368,6 @@ export default function Page() {
   const [pending, setPending] = useState([]);
   const [cat, setCat] = useState([]);
   const [vungs, setVungs] = useState([]);
-  const [nhoms, setNhoms] = useState([]);
-  const [tenNhom, setTenNhom] = useState('');
   const [f, setF] = useState(EMPTY);
   const [editing, setEditing] = useState(false);
   const [search, setSearch] = useState('');
@@ -375,23 +375,22 @@ export default function Page() {
   const [busy, setBusy] = useState(false);
 
   const load = () => Promise.all([
-    api('caidat.list'), api('caidat.pending'), api('sanpham.catalog'), api('nhom.list'),
+    api('caidat.list'), api('caidat.pending'), api('sanpham.catalog'),
     api('npp.vung').catch(() => []),
-  ]).then(([a, b, c, d, e]) => { setList(a); setPending(b); setCat(c); setNhoms(d); setVungs(Array.isArray(e) ? e : []); })
+  ]).then(([a, b, c, e]) => { setList(a); setPending(b); setCat(c); setVungs(Array.isArray(e) ? e : []); })
     .catch(e => setMsg(e.message));
   useEffect(() => { load(); }, []);
 
-  const tenCua = id => (nhoms.find(n => n.id === id) || {}).ten;
   const catCodes = new Set(cat.map(p => String(p.ma_sp)));
 
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
   const setQ = (k, v) => setF(p => ({ ...p, quy_dinh: { ...p.quy_dinh, [k]: v } }));
   const setQs = obj => setF(p => ({ ...p, quy_dinh: { ...p.quy_dinh, ...obj } }));
-  // Đổi phân loại: giữ nguyên nhóm và mốc thời gian đã chọn
-  const pickLoai = l => setF(p => ({ ...p, phan_loai: l, quy_dinh: { ...defaults(l), nhom: p.quy_dinh.nhom || '', tu_ngay: p.quy_dinh.tu_ngay || '', den_ngay: p.quy_dinh.den_ngay || '' } }));
+  // Đổi phân loại: giữ nguyên mốc thời gian đã chọn
+  const pickLoai = l => setF(p => ({ ...p, phan_loai: l, quy_dinh: { ...defaults(l), tu_ngay: p.quy_dinh.tu_ngay || '', den_ngay: p.quy_dinh.den_ngay || '' } }));
   const startNew = (ma = '') => { setF({ ...EMPTY, ma_ct: ma }); setEditing(false); setMsg(''); };
 
-  // Đổi phạm vi áp dụng (CTTL, CTTB): quy định đang nhập thành khối "Tất cả vùng còn lại"
+  // Đổi phạm vi áp dụng (CTTL, Shop sữa): quy định đang nhập thành khối "Tất cả vùng còn lại"
   function pickPhamVi(k) {
     const cur = f.quy_dinh;
     if (k === 'kv') {
@@ -408,15 +407,6 @@ export default function Page() {
   function edit(c) {
     setF({ ...c, quy_dinh: { tu_ngay: '', den_ngay: '', ...upgrade(c.quy_dinh, c.phan_loai) } });
     setEditing(true); setMsg(''); window.scrollTo(0, 0);
-  }
-
-  async function addNhom() {
-    if (!tenNhom.trim()) return setMsg('Hãy nhập tên nhóm mới.');
-    try {
-      const id = await api('nhom.save', { ten: tenNhom.trim() });
-      setNhoms(await api('nhom.list'));
-      setQ('nhom', id); setTenNhom(''); setMsg('');
-    } catch (e) { setMsg('Lỗi: ' + e.message); }
   }
 
   const q = f.quy_dinh;
@@ -449,7 +439,7 @@ export default function Page() {
   }
 
   const nen = f.phan_loai === 'CT nền';
-  const shown = list.filter(c => (c.ma_ct + ' ' + c.ten_viet_tat + ' ' + c.phan_loai).toLowerCase().includes(search.toLowerCase()));
+  const shown = list.filter(c => (c.ma_ct + ' ' + c.ten_viet_tat + ' ' + tenLoai(c.phan_loai)).toLowerCase().includes(search.toLowerCase()));
   const ready = f.phan_loai && f.cach_tinh;
   const kvMode = isTL(f.phan_loai) && q.phamvi === 'kv';
 
@@ -457,7 +447,7 @@ export default function Page() {
     <>
       <div className="hero" style={{ background: 'var(--peach)' }}>
         <h1>Cài đặt chương trình</h1>
-        <p>Cài mã CT, chọn nhóm, quy định mua và tặng, thời gian áp dụng. Ngân sách nhập theo nhóm.</p>
+        <p>Cài mã CT, phân loại, quy định mua và tặng, thời gian áp dụng. Ngân sách nhập theo loại chương trình.</p>
       </div>
 
       {pending.length > 0 && <>
@@ -473,17 +463,8 @@ export default function Page() {
           <div className="f2">
             <label className="f"><span>Mã CT</span><input type="text" value={f.ma_ct} disabled={editing} onChange={e => set('ma_ct', e.target.value)} /></label>
             <label className="f"><span>Tên viết tắt (không bắt buộc)</span><input type="text" value={f.ten_viet_tat} onChange={e => set('ten_viet_tat', e.target.value)} /></label>
-            <label className="f"><span>Phân loại</span><Sel value={f.phan_loai} onChange={pickLoai} opts={[['', 'Chọn phân loại'], ...LOAI.map(l => [l, l])]} /></label>
+            <label className="f"><span>Phân loại</span><Sel value={f.phan_loai} onChange={pickLoai} opts={[['', 'Chọn phân loại'], ...LOAI.map(l => [l, tenLoai(l)])]} /></label>
             <label className="f"><span>Cách tính chi phí</span><Sel value={f.cach_tinh} onChange={v => set('cach_tinh', v)} opts={[['', 'Chọn cách tính'], ['he_thong', 'Theo hệ thống'], ['tay', 'Tự nhập tay']]} /></label>
-          </div>
-
-          <div className="rule">
-            <h3>Nhóm chương trình (để theo dõi ngân sách)</h3>
-            <div className="line">
-              <Sel value={q.nhom || ''} onChange={v => setQ('nhom', v)} opts={[['', 'Chưa phân nhóm'], ...nhoms.map(n => [n.id, n.ten])]} />
-              <input type="text" placeholder="Tên nhóm mới" value={tenNhom} onChange={e => setTenNhom(e.target.value)} />
-              <button type="button" className="btn ghost" onClick={addNhom}>Tạo nhóm</button>
-            </div>
           </div>
 
           <div className="rule">
@@ -516,9 +497,9 @@ export default function Page() {
           </div>}
 
           {ready && isTL(f.phan_loai) && <div className="rule">
-            <h3>{f.phan_loai === 'CTTB' ? 'Trưng bày và doanh số' : 'Tích lũy doanh số'}</h3>
+            <h3>{f.phan_loai === 'CTTB' ? 'Shop sữa: trưng bày và doanh số' : 'Tích lũy doanh số'}</h3>
             {f.phan_loai === 'CTTB' && <>
-              <p className="small">CTTB tính theo KHÁCH: khách ở file 7.2 phải đạt doanh số (file 2.2, cộng theo Mã KH) rồi đạt trưng bày (cột Trade chấm = Dat) mới được thưởng.</p>
+              <p className="small">Shop sữa tính theo KHÁCH: khách ở file 7.2 phải đạt doanh số (file 2.2, cộng theo Mã KH) rồi đạt trưng bày (cột Trade chấm = Dat) mới được thưởng.</p>
               <div className="f2">
                 <label className="f"><span>Mã trong file 7.2 (trống = dùng mã CT)</span>
                   <input type="text" value={q.ma72 || ''} onChange={e => setQ('ma72', e.target.value)} /></label>
@@ -557,13 +538,12 @@ export default function Page() {
           {shown.map(c => <div key={c.ma_ct} className="rule">
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <b>{c.ma_ct}{c.ten_viet_tat ? ' ' + c.ten_viet_tat : ''}</b>
-              <span><span className="tag">{c.phan_loai === 'CT khác' && c.quy_dinh.ten_loai ? c.quy_dinh.ten_loai : c.phan_loai}</span> <span className="tag">{c.cach_tinh === 'tay' ? 'Nhập tay' : 'Hệ thống'}</span>
-                <span className="tag" style={{ background: tenCua(c.quy_dinh.nhom) ? 'var(--mint)' : 'var(--butter)' }}>{tenCua(c.quy_dinh.nhom) || 'Chưa phân nhóm'}</span></span>
+              <span><span className="tag">{c.phan_loai === 'CT khác' && c.quy_dinh.ten_loai ? c.quy_dinh.ten_loai : tenLoai(c.phan_loai)}</span> <span className="tag">{c.cach_tinh === 'tay' ? 'Nhập tay' : 'Hệ thống'}</span></span>
             </div>
             <p className="small" style={{ margin: '8px 0' }}>{summary(c)}</p>
             <button className="link" onClick={() => edit(c)}>Sửa</button><button className="link" onClick={() => del(c)}>Xóa</button>
           </div>)}
-          <p className="small">Nhập ngân sách và chi phí tay ở trang <Link href="/cai-dat/thong-bao" style={{ color: 'var(--violet)' }}>Ngân sách nhóm</Link>.</p>
+          <p className="small">Nhập ngân sách ở trang <Link href="/ngan-sach" style={{ color: 'var(--violet)' }}>Ngân sách</Link>. Nhập chi phí tay ở <Link href="/cai-dat/thong-bao" style={{ color: 'var(--violet)' }}>trang cũ</Link>.</p>
         </section>
       </div>
     </>
