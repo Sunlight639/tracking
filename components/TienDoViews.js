@@ -4,84 +4,130 @@ import { api } from '../lib/api';
 
 const money = n => Math.round(Number(n || 0)).toLocaleString('de-DE');
 const qty = n => Number(n || 0).toLocaleString('en-US');
-const pct = (a, b) => b > 0 ? a / b : null;
-const today = () => new Date().toISOString().slice(0, 10);
 const mLabel = m => m.split('-').reverse().join('/');
+const LOAI = ['CTKM', 'Ontop', 'CT nền', 'CTTL', 'CTTB', 'CT khác', 'Shop sỉ', 'Sampling'];
+const tenLoai = l => l === 'CTTB' ? 'Shop sữa' : l;
+const QG = 'Toàn quốc';
 
 function useData(action, thang) {
   const [d, setD] = useState(null), [err, setErr] = useState('');
   useEffect(() => { setD(null); setErr(''); api(action, { thang }).then(setD).catch(e => setErr(e.message)); }, [action, thang]);
   return [d, err];
 }
-function Bar({ p }) {
-  if (p == null) return <span className="small">—</span>;
-  const c = p >= 1 ? '#F2A7B5' : p >= 0.8 ? '#F5D77A' : '#9ED9BF';
+function Bar({ cp, ns }) {
+  if (!(ns > 0)) return <span className="small">—</span>;
+  const p = cp / ns, c = p >= 1 ? '#F2A7B5' : p >= 0.8 ? '#F5D77A' : '#9ED9BF';
   return <div style={{ minWidth: 110 }}><div style={{ background: 'var(--line)', borderRadius: 99, height: 8 }}>
     <div style={{ width: Math.min(p, 1) * 100 + '%', background: c, height: 8, borderRadius: 99 }} /></div>
     <span className="small">{Math.round(p * 100)}%</span></div>;
 }
 const Wait = ({ err }) => <p className="small">{err ? 'Lỗi: ' + err : 'Đang tải…'}</p>;
+function Money({ value, onChange }) {
+  return <input type="text" inputMode="numeric" style={{ width: 140, textAlign: 'right' }}
+    value={value ? money(value) : ''} onChange={e => onChange(e.target.value.replace(/\D/g, ''))} />;
+}
 
-export function ChiPhiView({ thang }) {
-  const [d, err] = useData('tiendo.chiphi', thang);
-  const [open, setOpen] = useState('');
-  if (!d) return <Wait err={err} />;
-  const list = Array.isArray(d) ? d : [];
-  const over = list.filter(t => pct(t.cp, t.ns) >= 1), near = list.filter(t => pct(t.cp, t.ns) >= 0.8 && pct(t.cp, t.ns) < 1);
-  const late = list.filter(t => t.den_ngay < today() && !t.da_chot && t.co_tay);
-  // Mã CT vượt ngân sách riêng của chính nó (lũy kế)
-  const ctOver = [];
-  list.forEach(t => (t.theoCT || []).forEach(r => {
-    if (pct((r.ht_lk || 0) + (r.tay_lk || 0), r.ns_lk || 0) >= 1) ctOver.push(r.ma_ct);
-  }));
-  return <>
-    <div className="grid">
-      <div className="alert" style={{ background: 'var(--rose)' }}><b>{over.length}</b>Thông báo vượt ngân sách</div>
-      <div className="alert" style={{ background: 'var(--butter)' }}><b>{near.length}</b>Thông báo sắp vượt (từ 80%)</div>
-      <div className="alert" style={{ background: 'var(--rose)' }}><b>{ctOver.length}</b>Mã CT vượt ngân sách riêng{ctOver.length > 0 && <div className="small">{ctOver.slice(0, 4).join(', ')}{ctOver.length > 4 ? '…' : ''}</div>}</div>
-      <div className="alert" style={{ background: 'var(--peach)' }}><b>{late.length}</b>Quá hạn chưa quyết toán</div>
+// Nhập ngân sách tháng theo loại CT
+function NhapNganSach({ thang, onSaved }) {
+  const [val, setVal] = useState(null);
+  const [miens, setMiens] = useState([]);
+  const [split, setSplit] = useState(false);
+  const [show, setShow] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const key = (l, m) => l + '|' + m;
+  const apply = rows => {
+    setVal(Object.fromEntries(rows.map(r => [key(r.loai, r.mien), r.so_tien])));
+    setSplit(rows.some(r => r.mien !== QG));
+  };
+  useEffect(() => { api('npp.vung').then(a => setMiens([...new Set(a.map(x => x.mien).filter(Boolean))])).catch(() => {}); }, []);
+  useEffect(() => {
+    let live = true;
+    setVal(null); setMsg('');
+    api('nsloai.get', { thang }).then(r => { if (live) { apply(r); setShow(!r.length); } }).catch(e => setMsg(e.message));
+    return () => { live = false; };
+  }, [thang]);
+
+  const cols = split ? miens : [QG];
+  async function copyPrev() {
+    const [y, m] = thang.split('-').map(Number);
+    const prev = m === 1 ? (y - 1) + '-12' : y + '-' + String(m - 1).padStart(2, '0');
+    try {
+      const rows = await api('nsloai.get', { thang: prev });
+      if (!rows.length) return setMsg('Tháng ' + mLabel(prev) + ' chưa có ngân sách.');
+      apply(rows); setMsg('Đã chép, bấm Lưu để giữ lại.');
+    } catch (e) { setMsg('Lỗi: ' + e.message); }
+  }
+  async function save() {
+    setBusy(true);
+    const rows = LOAI.flatMap(l => cols.map(m => ({ loai: l, mien: m, so_tien: val[key(l, m)] })));
+    try { await api('nsloai.save', { thang, rows }); setMsg('Đã lưu ngân sách tháng ' + mLabel(thang) + '.'); onSaved(); }
+    catch (e) { setMsg('Lỗi: ' + e.message); }
+    setBusy(false);
+  }
+  return <section className="panel" style={{ marginBottom: 16 }}>
+    <div className="row" style={{ justifyContent: 'space-between' }}>
+      <h2>Ngân sách tháng {mLabel(thang)}</h2>
+      <button className="btn ghost" onClick={() => setShow(!show)}>{show ? 'Thu gọn' : 'Nhập / sửa ngân sách'}</button>
     </div>
-    <p className="small">Đang xem tháng <b>{mLabel(thang)}</b>. Các cột "tháng" chỉ tính trong tháng này; các cột "lũy kế" cộng từ đầu chương trình đến hết tháng này. Ngân sách của thông báo là tổng ngân sách các mã CT trong thông báo. Bấm vào một dòng để xem từng mã CT và theo miền.</p>
-    <div style={{ overflowX: 'auto' }}><table>
-      <thead><tr><th>Số TB</th><th>Chương trình</th><th>Ngân sách tháng</th><th>Chi phí tháng</th><th>% thực hiện tháng</th><th>Ngân sách lũy kế</th><th>Chi phí lũy kế</th><th>% thực hiện lũy kế</th></tr></thead>
-      <tbody>{list.length === 0 && <tr><td colSpan={8} className="small">Chưa có thông báo nào.</td></tr>}
-        {list.map(t => {
-          const theoCT = t.theoCT || [], theoMien = t.theoMien || [];
-          const tong = t.tong || { ns: t.ns, cp: t.cp };
-          return [
-            <tr key={t.id} onClick={() => setOpen(open === t.id ? '' : t.id)} style={{ cursor: 'pointer' }}>
-              <td>{open === t.id ? '▾' : '▸'} {t.so_tb}</td><td>{t.ten}</td>
-              <td>{money(t.ns_thang)}</td><td>{money(t.cp_thang)}</td><td><Bar p={pct(t.cp_thang, t.ns_thang)} /></td>
-              <td>{money(t.ns)}</td><td>{money(t.cp)}</td><td><Bar p={pct(t.cp, t.ns)} /></td></tr>,
-            open === t.id && <tr key={t.id + 'x'}><td colSpan={8} style={{ background: '#FAF9FE' }}>
-              <b>Theo mã CT (ngân sách riêng của từng mã CT)</b>
-              <div style={{ overflowX: 'auto', marginBottom: 14 }}><table>
-                <thead><tr><th>Mã CT</th><th>Ngân sách tháng</th><th>Chi phí tháng</th><th>% tháng</th><th>Ngân sách lũy kế</th><th>Chi phí lũy kế</th><th>% lũy kế</th></tr></thead>
-                <tbody>{theoCT.length === 0 && <tr><td colSpan={7} className="small">Thông báo này chưa có mã CT nào.</td></tr>}
-                  {theoCT.map(r => {
-                    const ct = (r.ht_thang || 0) + (r.tay_thang || 0), cl = (r.ht_lk || 0) + (r.tay_lk || 0);
-                    return <tr key={r.ma_ct}>
-                      <td>{r.ma_ct}{r.ma_ct === '(chung)' && <div className="small">Ngân sách nhập cũ ở cấp thông báo, chưa chia cho mã CT</div>}</td>
-                      <td>{money(r.ns_thang)}</td>
-                      <td>{money(ct)}<div className="small">Hệ thống {money(r.ht_thang)} · Nhập tay {money(r.tay_thang)}</div></td>
-                      <td><Bar p={pct(ct, r.ns_thang || 0)} /></td>
-                      <td>{money(r.ns_lk)}</td>
-                      <td>{money(cl)}<div className="small">Hệ thống {money(r.ht_lk)} · Nhập tay {money(r.tay_lk)}</div></td>
-                      <td><Bar p={pct(cl, r.ns_lk || 0)} /></td></tr>;
-                  })}</tbody></table></div>
-              <b>Theo miền (lũy kế đến hết tháng {mLabel(thang)})</b>
-              <table><thead><tr><th>Miền</th><th>Ngân sách</th><th>Chi phí</th><th>% thực hiện</th></tr></thead>
-                <tbody>{theoMien.length === 0 && <tr><td colSpan={4} className="small">Chưa có ngân sách hoặc chi phí.</td></tr>}
-                  {theoMien.map(r => <tr key={r.mien} style={r.kieu === 'gop' ? { opacity: 0.65 } : undefined}>
-                    <td>{r.kieu === 'gop' ? '↳ ' : ''}{r.mien}{r.kieu === 'qg' && <div className="small">Gồm chi phí của các miền chưa có ngân sách riêng</div>}</td>
-                    <td>{r.kieu === 'gop' ? '—' : money(r.ns)}</td>
-                    <td>{money(r.cp)}</td>
-                    <td>{r.kieu === 'gop' ? <span className="small">tính vào Toàn quốc</span> : <Bar p={pct(r.cp, r.ns)} />}</td></tr>)}
-                  {theoMien.length > 0 && <tr><td><b>Tổng</b></td><td><b>{money(tong.ns)}</b></td><td><b>{money(tong.cp)}</b></td><td><Bar p={pct(tong.cp, tong.ns)} /></td></tr>}
-                </tbody></table>
+    {msg && <div className="msg">{msg}</div>}
+    {show && (!val ? <p className="small">Đang tải…</p> : <>
+      <label className="line"><input type="checkbox" checked={split} onChange={e => setSplit(e.target.checked)} />Chia theo miền</label>
+      <div style={{ overflowX: 'auto' }}><table>
+        <thead><tr><th>Loại CT</th>{cols.map(m => <th key={m}>{m}</th>)}</tr></thead>
+        <tbody>{LOAI.map(l => <tr key={l}><td>{tenLoai(l)}</td>{cols.map(m =>
+          <td key={m}><Money value={val[key(l, m)]} onChange={v => setVal({ ...val, [key(l, m)]: v })} /></td>)}</tr>)}</tbody>
+      </table></div>
+      <div className="row"><button className="btn" disabled={busy} onClick={save}>{busy ? 'Đang lưu…' : 'Lưu ngân sách'}</button>
+        <button className="btn ghost" disabled={busy} onClick={copyPrev}>Chép tháng trước</button></div>
+    </>)}
+  </section>;
+}
+
+// Chi phí và ngân sách theo loại CT (không theo thông báo)
+export function ChiPhiView({ thang }) {
+  const [d, setD] = useState(null), [err, setErr] = useState('');
+  const [open, setOpen] = useState('');
+  const [lan, setLan] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setD(null); setErr('');
+    api('tiendo.loai', { thang }).then(r => live && setD(r)).catch(e => live && setErr(e.message));
+    return () => { live = false; };
+  }, [thang, lan]);
+
+  const list = d?.loais || [];
+  const over = list.filter(t => t.ns_lk > 0 && t.cp_lk >= t.ns_lk);
+  const near = list.filter(t => t.ns_lk > 0 && t.cp_lk >= t.ns_lk * 0.8 && t.cp_lk < t.ns_lk);
+  const sum = k => list.reduce((s, t) => s + (t[k] || 0), 0);
+  return <>
+    <NhapNganSach thang={thang} onSaved={() => setLan(n => n + 1)} />
+    {!d ? <Wait err={err} /> : <>
+      <div className="grid">
+        <div className="alert" style={{ background: 'var(--rose)' }}><b>{over.length}</b>Loại CT vượt ngân sách lũy kế</div>
+        <div className="alert" style={{ background: 'var(--butter)' }}><b>{near.length}</b>Loại CT sắp vượt (từ 80%)</div>
+      </div>
+      <p className="small">Lũy kế tính từ tháng {mLabel(d.tu)} đến tháng {mLabel(thang)}. Bấm vào một dòng để xem theo mã CT và theo miền.</p>
+      <div style={{ overflowX: 'auto' }}><table>
+        <thead><tr><th>Loại CT</th><th>Ngân sách tháng</th><th>Chi phí tháng</th><th>% tháng</th><th>Ngân sách lũy kế</th><th>Chi phí lũy kế</th><th>% lũy kế</th></tr></thead>
+        <tbody>{list.length === 0 && <tr><td colSpan={7} className="small">Chưa có ngân sách hoặc chi phí.</td></tr>}
+          {list.map(t => [
+            <tr key={t.loai} style={{ cursor: 'pointer' }} onClick={() => setOpen(open === t.loai ? '' : t.loai)}>
+              <td>{open === t.loai ? '▾' : '▸'} {tenLoai(t.loai)}</td><td>{money(t.ns_thang)}</td><td>{money(t.cp_thang)}</td>
+              <td><Bar cp={t.cp_thang} ns={t.ns_thang} /></td><td>{money(t.ns_lk)}</td><td>{money(t.cp_lk)}</td><td><Bar cp={t.cp_lk} ns={t.ns_lk} /></td></tr>,
+            open === t.loai && <tr key={t.loai + 'x'}><td colSpan={7} style={{ background: '#FAF9FE' }}>
+              <b>Theo mã CT</b>
+              <table><thead><tr><th>Mã CT</th><th>Chi phí tháng</th><th>Chi phí lũy kế</th></tr></thead>
+                <tbody>{t.ct.map(c => <tr key={c.ma_ct}><td>{c.ma_ct}</td><td>{money(c.thang)}</td><td>{money(c.lk)}</td></tr>)}</tbody></table>
+              <b>Theo miền (lũy kế)</b>
+              <table><thead><tr><th>Miền</th><th>Ngân sách</th><th>Chi phí</th><th>%</th></tr></thead>
+                <tbody>{t.mien.map(r => <tr key={r.mien}><td>{r.mien}</td><td>{money(r.ns)}</td><td>{money(r.cp)}</td><td><Bar cp={r.cp} ns={r.ns} /></td></tr>)}</tbody></table>
             </td></tr>,
-          ];
-        })}</tbody></table></div>
+          ])}
+          {list.length > 0 && <tr><td><b>Tổng</b></td><td><b>{money(sum('ns_thang'))}</b></td><td><b>{money(sum('cp_thang'))}</b></td><td><Bar cp={sum('cp_thang')} ns={sum('ns_thang')} /></td>
+            <td><b>{money(sum('ns_lk'))}</b></td><td><b>{money(sum('cp_lk'))}</b></td><td><Bar cp={sum('cp_lk')} ns={sum('ns_lk')} /></td></tr>}
+        </tbody></table></div>
+    </>}
   </>;
 }
 
@@ -93,7 +139,7 @@ export function ThuongView({ thang }) {
   if (!d) return <Wait err={err} />;
   const byCT = {}; (d.thang || []).forEach(r => (byCT[r.ma_ct] = byCT[r.ma_ct] || []).push(r));
   return <>
-    {Object.keys(byCT).length === 0 && <p className="small">Chưa có kết quả thưởng tháng này. Cần cài đặt CTTL/CTTB "Theo hệ thống" và up file 2.2.</p>}
+    {Object.keys(byCT).length === 0 && <p className="small">Chưa có kết quả thưởng tháng này. Cần cài đặt CTTL "Theo hệ thống" và up file 2.2.</p>}
     {Object.entries(byCT).map(([ct, rows]) => {
       const dat = rows.filter(r => r.dat);
       return <section key={ct} className="panel" style={{ marginBottom: 14 }}>
