@@ -27,20 +27,22 @@ function Money({ value, onChange }) {
     value={value ? money(value) : ''} onChange={e => onChange(e.target.value.replace(/\D/g, ''))} />;
 }
 
-// Nhập ngân sách tháng theo loại CT
-function NhapNganSach({ thang, onSaved }) {
+// Nhập ngân sách tháng theo loại CT, mỗi loại chọn phạm vi riêng
+export function NhapNganSach({ thang, onSaved }) {
   const [val, setVal] = useState(null);
+  const [pv, setPv] = useState({}); // loại -> danh sách miền; không có = Toàn quốc
   const [miens, setMiens] = useState([]);
-  const [split, setSplit] = useState(false);
   const [show, setShow] = useState(false);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const key = (l, m) => l + '|' + m;
   const apply = rows => {
     setVal(Object.fromEntries(rows.map(r => [key(r.loai, r.mien), r.so_tien])));
-    setSplit(rows.some(r => r.mien !== QG));
+    const o = {};
+    rows.filter(r => r.mien !== QG).forEach(r => (o[r.loai] = o[r.loai] || []).push(r.mien));
+    setPv(o);
   };
-  useEffect(() => { api('npp.vung').then(a => setMiens([...new Set(a.map(x => x.mien).filter(Boolean))])).catch(() => {}); }, []);
+  useEffect(() => { api('npp.vung').then(a => setMiens([...new Set(a.map(x => x.mien).filter(Boolean))])).catch(e => setMsg(e.message)); }, []);
   useEffect(() => {
     let live = true;
     setVal(null); setMsg('');
@@ -48,7 +50,6 @@ function NhapNganSach({ thang, onSaved }) {
     return () => { live = false; };
   }, [thang]);
 
-  const cols = split ? miens : [QG];
   async function copyPrev() {
     const [y, m] = thang.split('-').map(Number);
     const prev = m === 1 ? (y - 1) + '-12' : y + '-' + String(m - 1).padStart(2, '0');
@@ -59,12 +60,16 @@ function NhapNganSach({ thang, onSaved }) {
     } catch (e) { setMsg('Lỗi: ' + e.message); }
   }
   async function save() {
+    const trong = LOAI.find(l => pv[l] && !pv[l].length);
+    if (trong) return setMsg(tenLoai(trong) + ': chưa chọn miền nào.');
     setBusy(true);
-    const rows = LOAI.flatMap(l => cols.map(m => ({ loai: l, mien: m, so_tien: val[key(l, m)] })));
-    try { await api('nsloai.save', { thang, rows }); setMsg('Đã lưu ngân sách tháng ' + mLabel(thang) + '.'); onSaved(); }
+    const rows = LOAI.flatMap(l => (pv[l] || [QG]).map(m => ({ loai: l, mien: m, so_tien: val[key(l, m)] })));
+    try { await api('nsloai.save', { thang, rows }); setMsg('Đã lưu ngân sách tháng ' + mLabel(thang) + '.'); if (onSaved) onSaved(); }
     catch (e) { setMsg('Lỗi: ' + e.message); }
     setBusy(false);
   }
+  const all = [...new Set(miens.concat(...Object.values(pv)))];
+  const o = (l, m) => <Money value={val[key(l, m)]} onChange={v => setVal({ ...val, [key(l, m)]: v })} />;
   return <section className="panel" style={{ marginBottom: 16 }}>
     <div className="row" style={{ justifyContent: 'space-between' }}>
       <h2>Ngân sách tháng {mLabel(thang)}</h2>
@@ -72,11 +77,18 @@ function NhapNganSach({ thang, onSaved }) {
     </div>
     {msg && <div className="msg">{msg}</div>}
     {show && (!val ? <p className="small">Đang tải…</p> : <>
-      <label className="line"><input type="checkbox" checked={split} onChange={e => setSplit(e.target.checked)} />Chia theo miền</label>
       <div style={{ overflowX: 'auto' }}><table>
-        <thead><tr><th>Loại CT</th>{cols.map(m => <th key={m}>{m}</th>)}</tr></thead>
-        <tbody>{LOAI.map(l => <tr key={l}><td>{tenLoai(l)}</td>{cols.map(m =>
-          <td key={m}><Money value={val[key(l, m)]} onChange={v => setVal({ ...val, [key(l, m)]: v })} /></td>)}</tr>)}</tbody>
+        <thead><tr><th>Loại CT</th><th>Phạm vi</th><th>Ngân sách</th></tr></thead>
+        <tbody>{LOAI.map(l => <tr key={l}>
+          <td>{tenLoai(l)}</td>
+          <td><select value={pv[l] ? 'mien' : 'qg'} onChange={e => setPv({ ...pv, [l]: e.target.value === 'mien' ? [] : undefined })}>
+            <option value="qg">Toàn quốc</option><option value="mien">Theo miền</option></select></td>
+          <td>{!pv[l] ? o(l, QG) : <>
+            <div className="line">{all.map(m => <label key={m}><input type="checkbox" checked={pv[l].includes(m)}
+              onChange={() => setPv({ ...pv, [l]: pv[l].includes(m) ? pv[l].filter(x => x !== m) : [...pv[l], m] })} /> {m}</label>)}</div>
+            {pv[l].map(m => <div className="line" key={m}>{m} {o(l, m)}</div>)}
+          </>}</td>
+        </tr>)}</tbody>
       </table></div>
       <div className="row"><button className="btn" disabled={busy} onClick={save}>{busy ? 'Đang lưu…' : 'Lưu ngân sách'}</button>
         <button className="btn ghost" disabled={busy} onClick={copyPrev}>Chép tháng trước</button></div>
