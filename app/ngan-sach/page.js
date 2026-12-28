@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import '../cai-dat/cd.css';
 import { api } from '../../lib/api';
+import { NhapNganSach } from '../../components/TienDoViews';
 
 const LOAI = ['CTKM', 'Ontop', 'CT nền', 'CTTL', 'CTTB', 'CT khác', 'Shop sỉ', 'Sampling'];
 const ten = l => l === 'CTTB' ? 'Shop sữa' : l;
@@ -63,44 +64,12 @@ function MucMoi({ miens, say }) {
 export default function Page() {
   const [thang, setThang] = useState(new Date().toISOString().slice(0, 7));
   const [miens, setMiens] = useState([]);
-  const [split, setSplit] = useState(false);
-  const [val, setVal] = useState(null);
   const [data, setData] = useState(null);
   const [open, setOpen] = useState('');
   const [msg, setMsg] = useState('');
-  const [busy, setBusy] = useState(false);
-  const key = (l, m) => l + '|' + m;
-  const toVal = rows => Object.fromEntries(rows.map(r => [key(r.loai, r.mien), r.so_tien]));
-
   const track = () => api('tiendo.loai', { thang }).then(setData).catch(e => setMsg(e.message));
   useEffect(() => { api('npp.vung').then(a => setMiens([...new Set(a.map(x => x.mien).filter(Boolean))])).catch(() => {}); }, []);
-  useEffect(() => {
-    let live = true;
-    setVal(null); setData(null); setMsg('');
-    api('nsloai.get', { thang }).then(rows => {
-      if (!live) return;
-      setVal(toVal(rows)); setSplit(rows.some(r => r.mien !== QG)); track();
-    }).catch(e => setMsg(e.message));
-    return () => { live = false; };
-  }, [thang]);
-
-  const cols = split ? miens : [QG];
-  async function copyPrev() {
-    const [y, m] = thang.split('-').map(Number);
-    const prev = m === 1 ? (y - 1) + '-12' : y + '-' + String(m - 1).padStart(2, '0');
-    try {
-      const rows = await api('nsloai.get', { thang: prev });
-      if (!rows.length) return setMsg('Tháng ' + mLabel(prev) + ' chưa có ngân sách.');
-      setVal(toVal(rows)); setSplit(rows.some(r => r.mien !== QG)); setMsg('Đã chép, bấm Lưu để giữ lại.');
-    } catch (e) { setMsg('Lỗi: ' + e.message); }
-  }
-  async function save() {
-    setBusy(true);
-    const rows = LOAI.flatMap(l => cols.map(m => ({ loai: l, mien: m, so_tien: val[key(l, m)] })));
-    try { await api('nsloai.save', { thang, rows }); setMsg('Đã lưu ngân sách tháng ' + mLabel(thang) + '.'); await track(); }
-    catch (e) { setMsg('Lỗi: ' + e.message); }
-    setBusy(false);
-  }
+  useEffect(() => { setData(null); setMsg(''); track(); }, [thang]);
 
   return <>
     <div className="hero" style={{ background: 'var(--butter)' }}>
@@ -109,19 +78,7 @@ export default function Page() {
     </div>
     <label className="field">Tháng <input type="month" value={thang} onChange={e => e.target.value && setThang(e.target.value)} /></label>
     {msg && <div className="msg">{msg}</div>}
-    <section className="panel" style={{ marginTop: 14 }}>
-      <h2>Ngân sách tháng {mLabel(thang)}</h2>
-      <label className="line"><input type="checkbox" checked={split} onChange={e => setSplit(e.target.checked)} />Chia theo miền</label>
-      {!val ? <p className="small">Đang tải…</p> : <>
-        <div style={{ overflowX: 'auto' }}><table>
-          <thead><tr><th>Loại CT</th>{cols.map(m => <th key={m}>{m}</th>)}</tr></thead>
-          <tbody>{LOAI.map(l => <tr key={l}><td>{ten(l)}</td>{cols.map(m =>
-            <td key={m}><Money value={val[key(l, m)]} onChange={v => setVal({ ...val, [key(l, m)]: v })} /></td>)}</tr>)}</tbody>
-        </table></div>
-        <div className="row"><button className="btn" disabled={busy} onClick={save}>{busy ? 'Đang lưu…' : 'Lưu ngân sách'}</button>
-          <button className="btn ghost" disabled={busy} onClick={copyPrev}>Chép tháng trước</button></div>
-      </>}
-    </section>
+    <div style={{ marginTop: 14 }}><NhapNganSach thang={thang} onSaved={track} /></div>
     <section className="panel" style={{ marginTop: 18 }}>
       <h2>Tiến độ sử dụng</h2>
       {!data ? <p className="small">Đang tải…</p> : <div style={{ overflowX: 'auto' }}><table>
