@@ -370,6 +370,33 @@ function GiftEditor({ q, setMany, setQ, cat, nen }) {
   </div>;
 }
 
+// Phân bổ suất theo tháng và vùng, chỉ cho Ontop và CT nền
+function PhanBoEditor({ pb, onChange, vungs }) {
+  const [thang, setThang] = useState(new Date().toISOString().slice(0, 7));
+  const cur = pb[thang] || {};
+  const miens = [...new Set(vungs.map(x => x.mien || '(Chưa rõ miền)'))];
+  const tong = a => a.reduce((s, x) => s + (Number(cur[x.vung]) || 0), 0);
+  function chep() {
+    const [y, m] = thang.split('-').map(Number);
+    const prev = m === 1 ? (y - 1) + '-12' : y + '-' + String(m - 1).padStart(2, '0');
+    if (!pb[prev]) return alert('Tháng trước chưa có phân bổ.');
+    onChange({ ...pb, [thang]: { ...pb[prev] } });
+  }
+  if (!vungs.length) return <p className="small">Chưa có danh sách vùng. Hãy up thông tin NPP trước.</p>;
+  return <div className="picker" style={{ marginBottom: 10 }}>
+    <div className="line">Tháng <input type="month" value={thang} onChange={e => e.target.value && setThang(e.target.value)} />
+      <button type="button" className="btn ghost" onClick={chep}>Chép tháng trước</button></div>
+    {miens.map(m => {
+      const vs = vungs.filter(x => (x.mien || '(Chưa rõ miền)') === m);
+      return <div key={m} style={{ marginBottom: 8 }}><b>{m}</b> <span className="small">({tong(vs)} suất)</span>
+        {vs.map(x => <div className="line" key={x.vung}>{x.vung}
+          <input type="number" min="0" value={cur[x.vung] ?? ''} onChange={e => onChange({ ...pb, [thang]: { ...cur, [x.vung]: e.target.value } })} /></div>)}
+      </div>;
+    })}
+    <b>Tổng tháng: {tong(vungs)} suất</b>
+  </div>;
+}
+
 export default function Page() {
   const [list, setList] = useState([]);
   const [pending, setPending] = useState([]);
@@ -532,6 +559,14 @@ export default function Page() {
             {badRange && <p className="small" style={{ color: '#9b3b4f' }}>"Đến ngày" đang trước "Từ ngày".</p>}
             <p className="small">Không bắt buộc.</p>
           </div>
+
+          {(f.phan_loai === 'Ontop' || nen) && <div className="rule">
+            <h3>Phân bổ suất</h3>
+            {q.chung !== undefined ? <p className="small">CT chạy song song dùng chung phân bổ của CT gốc.</p> : <>
+              <label className="line"><input type="checkbox" checked={!!q.co_pb} onChange={e => setQ('co_pb', e.target.checked)} />CT có phân bổ suất</label>
+              {q.co_pb && <PhanBoEditor pb={q.pb || {}} onChange={v => setQ('pb', v)} vungs={vungs} />}
+            </>}
+          </div>}
 
           {ready && !isTL(f.phan_loai) && <div className="rule">
             <h3>{nen ? 'Quy định chương trình nền' : 'Quy định khuyến mãi'}</h3>
