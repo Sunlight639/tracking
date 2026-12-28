@@ -580,7 +580,7 @@ export default function Page() {
             <p className="small" style={{ margin: '4px 0 8px' }}>{khac ? 'Các mã đang có quy định khác nhau. ' : ''}{summary(c)}</p>
             <button className="link" onClick={() => edit(items)}>Sửa</button><button className="link" onClick={() => del(items)}>Xóa</button>
           </div>; })}
-          <p className="small">Nhập ngân sách ở trang <Link href="/ngan-sach" style={{ color: 'var(--violet)' }}>Ngân sách</Link>. Nhập chi phí tay ở <Link href="/cai-dat/thong-bao" style={{ color: 'var(--violet)' }}>trang cũ</Link>.</p>
+          <p className="small">Nhập ngân sách và chi phí tay ở <Link href="/tien-do" style={{ color: 'var(--violet)' }}>Theo dõi tiến độ</Link>, tab Chi phí và ngân sách.</p>
         </section>
       </div>
     </>
