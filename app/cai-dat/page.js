@@ -181,7 +181,7 @@ function summary(c) {
 // Tách nhiều mã (cách nhau dấu phẩy, chấm phẩy, khoảng trắng hoặc xuống dòng)
 const tachMa = t => [...new Set(String(t || '').split(/[,;\s]+/).map(x => x.trim()).filter(Boolean))];
 // Các mã cùng tên CT và cùng phân loại là một chương trình
-const nhomKey = c => c.ten_viet_tat ? c.phan_loai + '|' + nv(c.ten_viet_tat) : 'ma|' + c.ma_ct;
+const nhomKey = c => c.ten_viet_tat ? c.phan_loai + '|' + nv(c.ten_viet_tat) + '|' + (c.quy_dinh?.chung || '') : 'ma|' + c.ma_ct;
 const ruleSig = c => JSON.stringify([c.cach_tinh, { ...c.quy_dinh, ma72: undefined }],
   (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v);
 
@@ -395,7 +395,7 @@ export default function Page() {
   const setQ = (k, v) => setF(p => ({ ...p, quy_dinh: { ...p.quy_dinh, [k]: v } }));
   const setQs = obj => setF(p => ({ ...p, quy_dinh: { ...p.quy_dinh, ...obj } }));
   // Đổi phân loại: giữ nguyên mốc thời gian đã chọn
-  const pickLoai = l => setF(p => ({ ...p, phan_loai: l, quy_dinh: { ...defaults(l), tu_ngay: p.quy_dinh.tu_ngay || '', den_ngay: p.quy_dinh.den_ngay || '' } }));
+  const pickLoai = l => setF(p => ({ ...p, phan_loai: l, quy_dinh: { ...defaults(l), tu_ngay: p.quy_dinh.tu_ngay || '', den_ngay: p.quy_dinh.den_ngay || '', chung: p.quy_dinh.chung } }));
   const reset = () => { setF(EMPTY); setGroup(null); setMsg(''); };
   // Bấm mã chưa cài: thêm vào ô mã đang nhập
   const addCode = ma => { setF(p => ({ ...p, ma_ct: tachMa(p.ma_ct + ' ' + ma).join(', ') })); setMsg(''); };
@@ -420,6 +420,9 @@ export default function Page() {
     setGroup(items); setMsg(''); window.scrollTo(0, 0);
   }
 
+  // Chạy song song: lấy tên của CT gốc, quy định vẫn riêng
+  const chonGoc = ma => { const g = list.find(c => c.ma_ct === ma); setF(p => ({ ...p, ten_viet_tat: g ? g.ten_viet_tat : p.ten_viet_tat, quy_dinh: { ...p.quy_dinh, chung: ma } })); };
+
   const q = f.quy_dinh;
   const tu = q.tu_ngay || '', den = q.den_ngay || '';
   const badRange = tu && den && den < tu;
@@ -427,7 +430,8 @@ export default function Page() {
   async function save() {
     const codes = tachMa(f.ma_ct), ten = f.ten_viet_tat.trim(), shop = f.phan_loai === 'CTTB';
     if (!f.phan_loai || !f.cach_tinh) return setMsg('Cần chọn phân loại và cách tính.');
-    if (!ten) return setMsg('Cần nhập tên CT viết tắt.');
+    if (f.quy_dinh.chung === '') return setMsg('Hãy chọn CT để tính chung, hoặc bỏ tick.');
+    if (!ten) return setMsg('Cần nhập tên CT viết tắt (CT gốc cũng phải có tên).');
     if (!codes.length) return setMsg(shop ? 'Cần nhập mã trong file 7.2.' : 'Cần nhập ít nhất một mã CT.');
     if (badRange) return setMsg('Thời gian áp dụng không hợp lệ: "đến ngày" phải sau hoặc bằng "từ ngày".');
     const errQua = f.cach_tinh === 'tay' ? '' : checkQua(f.quy_dinh, f.phan_loai, catCodes);
@@ -450,6 +454,9 @@ export default function Page() {
         done.push(ma);
       }
       for (const ma of bo) await api('caidat.delete', { ma_ct: ma });
+      // Đổi tên CT gốc thì các CT song song đổi theo
+      for (const c of list.filter(c => codes.includes(c.quy_dinh.chung) && !codes.includes(c.ma_ct) && c.ten_viet_tat !== ten))
+        await api('caidat.save', { ...c, ten_viet_tat: ten, isNew: false });
       reset();
       setMsg('Đã lưu ' + ten + ' (' + done.length + ' mã).' +
         (f.phan_loai === 'CT nền' ? ' Nếu file 5.1 đã up trước đó, hãy up lại để tính theo dòng "Hàng KM".' : '') +
@@ -471,6 +478,9 @@ export default function Page() {
   const shown = list.filter(c => (c.ma_ct + ' ' + c.ten_viet_tat + ' ' + tenLoai(c.phan_loai)).toLowerCase().includes(search.toLowerCase()));
   const nhomCT = Object.values(shown.reduce((o, c) => { (o[nhomKey(c)] = o[nhomKey(c)] || []).push(c); return o; }, {}));
   const shop = f.phan_loai === 'CTTB';
+  // Các CT gốc có thể chọn để tính chung
+  const goc = Object.values(list.filter(c => !c.quy_dinh.chung && c.ten_viet_tat && !(group || []).some(x => x.ma_ct === c.ma_ct))
+    .reduce((o, c) => { o[nhomKey(c)] = o[nhomKey(c)] || c; return o; }, {}));
   const names = [...new Set(list.map(c => c.ten_viet_tat).filter(Boolean))];
   const ready = f.phan_loai && f.cach_tinh;
   const kvMode = isTL(f.phan_loai) && q.phamvi === 'kv';
@@ -496,8 +506,11 @@ export default function Page() {
             <label className="f"><span>Phân loại</span><Sel value={f.phan_loai} onChange={pickLoai} opts={[['', 'Chọn phân loại'], ...LOAI.map(l => [l, tenLoai(l)])]} /></label>
             <label className="f"><span>Cách tính chi phí</span><Sel value={f.cach_tinh} onChange={v => set('cach_tinh', v)} opts={[['', 'Chọn cách tính'], ['he_thong', 'Theo hệ thống'], ['tay', 'Tự nhập tay']]} /></label>
           </div>
+          <label className="line"><input type="checkbox" checked={q.chung !== undefined} onChange={e => setQ('chung', e.target.checked ? '' : undefined)} />Chạy song song, tính chung với CT đã cài</label>
+          {q.chung !== undefined && <label className="f"><span>Tính chung với</span>
+            <Sel value={q.chung} onChange={chonGoc} opts={[['', 'Chọn CT gốc'], ...goc.map(c => [c.ma_ct, c.ten_viet_tat + ' (' + tenLoai(c.phan_loai) + ')'])]} /></label>}
           <label className="f"><span>Tên CT viết tắt</span>
-            <input type="text" list="dl-ten" value={f.ten_viet_tat} onChange={e => set('ten_viet_tat', e.target.value)} /></label>
+            <input type="text" list="dl-ten" disabled={!!q.chung} value={f.ten_viet_tat} onChange={e => set('ten_viet_tat', e.target.value)} /></label>
           <datalist id="dl-ten">{names.map(t => <option key={t} value={t} />)}</datalist>
           {shop ? <>
             <div className="f2">
@@ -573,7 +586,7 @@ export default function Page() {
           {shown.length === 0 && <p className="small">Chưa có cài đặt nào. Điền khung bên trái để thêm.</p>}
           {nhomCT.map(items => { const c = items[0], khac = new Set(items.map(ruleSig)).size > 1; return <div key={nhomKey(c)} className="rule">
             <div className="row" style={{ justifyContent: 'space-between' }}>
-              <b>{c.ten_viet_tat || c.ma_ct}</b>
+              <b>{c.ten_viet_tat || c.ma_ct}{c.quy_dinh.chung ? <span className="tag" style={{ background: 'var(--butter)', marginLeft: 6 }}>Song song</span> : null}</b>
               <span><span className="tag">{c.phan_loai === 'CT khác' && c.quy_dinh.ten_loai ? c.quy_dinh.ten_loai : tenLoai(c.phan_loai)}</span> <span className="tag">{c.cach_tinh === 'tay' ? 'Nhập tay' : 'Hệ thống'}</span></span>
             </div>
             <p className="small" style={{ margin: '8px 0 0' }}>Mã: {items.map(x => x.ma_ct).join(', ')}</p>
