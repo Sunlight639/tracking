@@ -81,7 +81,7 @@ function DataTab({ thang }) {
     {busy && <div className="msg" style={{ background: 'var(--sky)' }}>{busy}</div>}
     {msg && !busy && <div className="msg">{msg}</div>}
     <div className="grid">
-      {FILES.map(f => {
+      {FILES.filter(f => f.id !== 'ten').map(f => {
         const [label, color] = stLabel(st?.[f.key]);
         return <section key={f.id} className="up-card">
           <div className="up-head" style={{ background: color }}><h2>{f.label}</h2><span>{f.desc}</span></div>
@@ -99,7 +99,7 @@ function DataTab({ thang }) {
         <h2>Cảnh báo tính toán ({st?.warn?.length || 0})</h2>
         {!st?.warn?.length ? <p className="small">Không có cảnh báo.</p> :
           <ul className="errs" style={{ maxHeight: 260 }}>{st.warn.map(w => <li key={w}>{w}</li>)}</ul>}
-        <p className="small">Cài đặt chương trình (CT nền, CTTL, CTTB) trước khi up 5.1, 2.2, 7.2 và 5.4. File 2.2 lớn nên lưu CSV UTF-8 để đọc từng phần, nhanh và không bị đơ. Đổi cài đặt sau khi up thì up lại file tương ứng.</p>
+        <p className="small">Cài đặt chương trình (CT nền, CTTL, Shop sữa) trước khi up 5.1, 2.2, 7.2 và 5.4. Tên CT lấy từ Cài đặt chương trình. File 2.2 lớn nên lưu CSV UTF-8 để đọc từng phần. Đổi cài đặt sau khi up thì up lại file tương ứng.</p>
       </section>
       <SaoLuuView />
     </div>
