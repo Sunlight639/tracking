@@ -96,6 +96,65 @@ export function NhapNganSach({ thang, onSaved }) {
   </section>;
 }
 
+// Chi phí nhập tay (tạm tính, chốt, bổ sung) theo mã CT
+function ChiPhiTay({ thang, onSaved }) {
+  const [items, setItems] = useState(null);
+  const [cts, setCts] = useState([]);
+  const [miens, setMiens] = useState([]);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setItems(null); setMsg('');
+    Promise.all([api('nhom.cplist', { thang }), api('caidat.list'), api('npp.mien')])
+      .then(([a, b, c]) => { if (live) { setItems(a); setCts(b); setMiens(c); } })
+      .catch(e => live && setMsg('Lỗi tải chi phí tay: ' + e.message));
+    return () => { live = false; };
+  }, [thang]);
+
+  const ten = Object.fromEntries(cts.map(c => [c.ma_ct, c.ten_viet_tat || '']));
+  const codes = [...new Set([...cts.map(c => c.ma_ct), ...(items || []).map(c => c.ma_ct).filter(Boolean)])];
+  const upd = (i, k, v) => setItems(items.map((c, j) => j === i ? { ...c, [k]: v } : c));
+  const add = () => setItems([...items, { id: '', tb_id: '', ma_ct: '', loai: 'tam', mien: '', tu_ngay: '', den_ngay: '', thang, so_tien: '', ghi_chu: '' }]);
+  async function save() {
+    if (items.some(c => !c.ma_ct || c.so_tien === '')) return setMsg('Mỗi khoản cần có mã CT và số tiền.');
+    setBusy(true); setMsg('');
+    try {
+      await api('nhom.cpsave', { thang, items });
+      setItems(await api('nhom.cplist', { thang }));
+      setMsg('Đã lưu chi phí tay.'); onSaved();
+    } catch (e) { setMsg('Lỗi: ' + e.message); }
+    setBusy(false);
+  }
+  return <section className="panel" style={{ marginTop: 16 }}>
+    <h2>Chi phí nhập tay tháng {mLabel(thang)}</h2>
+    <p className="small">"Chốt" thay thế các khoản "Tạm tính" cùng mã CT và tháng. "Bổ sung" luôn được cộng thêm. Số âm được dùng để giảm trừ.</p>
+    {msg && <div className="msg">{msg}</div>}
+    {!items ? <p className="small">{msg ? '' : 'Đang tải…'}</p> : <>
+      <div style={{ overflowX: 'auto' }}><table>
+        <thead><tr><th>Chương trình</th><th>Loại</th><th>Miền</th><th>Số tiền</th><th>Ghi chú</th><th /></tr></thead>
+        <tbody>
+          {items.length === 0 && <tr><td colSpan={6} className="small">Chưa có khoản nào.</td></tr>}
+          {items.map((c, i) => <tr key={c.id || i}>
+            <td><select value={c.ma_ct} onChange={e => upd(i, 'ma_ct', e.target.value)}><option value="">Chọn mã CT</option>
+              {codes.map(m => <option key={m} value={m}>{ten[m] ? ten[m] + ' (' + m + ')' : m}</option>)}</select></td>
+            <td><select value={c.loai} onChange={e => upd(i, 'loai', e.target.value)}>
+              <option value="tam">Tạm tính</option><option value="chot">Chốt</option><option value="bs">Bổ sung</option></select></td>
+            <td><select value={c.mien} onChange={e => upd(i, 'mien', e.target.value)}><option value="">Không</option>{miens.map(m => <option key={m}>{m}</option>)}</select></td>
+            <td><input type="number" style={{ width: 140 }} value={c.so_tien} onChange={e => upd(i, 'so_tien', e.target.value)} />
+              <div className="small">{c.so_tien !== '' ? money(c.so_tien) : ''}</div></td>
+            <td><input type="text" value={c.ghi_chu} onChange={e => upd(i, 'ghi_chu', e.target.value)} /></td>
+            <td><button className="link" onClick={() => setItems(items.filter((_, j) => j !== i))}>Xóa</button></td>
+          </tr>)}
+        </tbody></table></div>
+      <div className="row" style={{ marginTop: 12 }}>
+        <button className="btn ghost" disabled={busy} onClick={add}>Thêm khoản</button>
+        <button className="btn" disabled={busy} onClick={save}>{busy ? 'Đang lưu…' : 'Lưu chi phí'}</button>
+      </div>
+    </>}
+  </section>;
+}
+
 // Chi phí và ngân sách theo loại CT (không theo thông báo)
 export function ChiPhiView({ thang }) {
   const [d, setD] = useState(null), [err, setErr] = useState('');
@@ -140,6 +199,7 @@ export function ChiPhiView({ thang }) {
             <td><b>{money(sum('ns_lk'))}</b></td><td><b>{money(sum('cp_lk'))}</b></td><td><Bar cp={sum('cp_lk')} ns={sum('ns_lk')} /></td></tr>}
         </tbody></table></div>
     </>}
+    <ChiPhiTay thang={thang} onSaved={() => setLan(n => n + 1)} />
   </>;
 }
 
