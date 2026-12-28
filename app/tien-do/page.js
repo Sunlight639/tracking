@@ -6,8 +6,7 @@ import { api } from '../../lib/api';
 import { FILES, parseMonthly, sendTable } from '../../lib/monthly';
 import { parse22 } from '../../lib/doc22';
 import { ChiPhiView, ThuongView, SaoLuuView } from '../../components/TienDoViews';
-import SuatCTView from '../../components/SuatCTView';
-import CTNenView from '../../components/CTNenView';
+import PhanBoView from '../../components/PhanBoView';
 import ShopSuaView from '../../components/ShopSuaView';
 
 const qty = n => Number(n || 0).toLocaleString('en-US');
@@ -81,7 +80,7 @@ function DataTab({ thang }) {
     {busy && <div className="msg" style={{ background: 'var(--sky)' }}>{busy}</div>}
     {msg && !busy && <div className="msg">{msg}</div>}
     <div className="grid">
-      {FILES.filter(f => f.id !== 'ten').map(f => {
+      {FILES.filter(f => f.id !== 'ten' && f.id !== 'pb').map(f => {
         const [label, color] = stLabel(st?.[f.key]);
         return <section key={f.id} className="up-card">
           <div className="up-head" style={{ background: color }}><h2>{f.label}</h2><span>{f.desc}</span></div>
@@ -123,8 +122,8 @@ export default function Page() {
     </div>
     {tab === 'dl' && <DataTab thang={thang} />}
     {tab === 'cp' && <ChiPhiView thang={thang} />}
-    {tab === 'suatct' && <SuatCTView thang={thang} />}
-    {tab === 'ctnen' && <CTNenView thang={thang} />}
+    {tab === 'suatct' && <PhanBoView key="ontop" loai="Ontop" thang={thang} />}
+    {tab === 'ctnen' && <PhanBoView key="nen" loai="CT nền" thang={thang} />}
     {tab === 'shopsua' && <ShopSuaView thang={thang} />}
     {SOON[tab] && <ComingSoon name={SOON[tab]} />}
     {tab === 'th' && <ThuongView thang={thang} />}
