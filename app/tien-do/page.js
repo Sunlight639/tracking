@@ -7,7 +7,7 @@ import { FILES, parseMonthly, sendTable } from '../../lib/monthly';
 import { parse22 } from '../../lib/doc22';
 import { ChiPhiView, ThuongView, SaoLuuView } from '../../components/TienDoViews';
 import PhanBoView from '../../components/PhanBoView';
-import NppThieu from '../../components/NppThieu';
+import NppThieu, { luuMien51 } from '../../components/NppThieu';
 import ShopSuaView from '../../components/ShopSuaView';
 
 const qty = n => Number(n || 0).toLocaleString('en-US');
@@ -59,6 +59,7 @@ function DataTab({ thang }) {
         ? await parse22(file, p => setBusy('Đang đọc và gộp ' + f.label + ': ' + p + '% (đừng đóng tab)'))
         : await parseMonthly(f.id, file, thang);
       const { _note, ...tables } = parsed;
+      if (f.id === 'f51') await luuMien51(file, thang);
       for (const [name, rows] of Object.entries(tables))
         await sendTable(thang, name, rows, (d, t) => setBusy('Đang gửi ' + f.label + ': ' + qty(d) + ' / ' + qty(t) + ' dòng'));
       await runCalc(f.label + ' đã lưu.' + (_note ? ' ' + _note : ''));
