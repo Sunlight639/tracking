@@ -1,20 +1,28 @@
 'use client';
 import { Fragment, useEffect, useState } from 'react';
 import { api } from '../lib/api';
-import { readTable } from '../lib/excel';
+import { readTable, norm } from '../lib/excel';
 
 const s = v => String(v ?? '').trim();
 const khoa = t => 'mien51|' + t;
 const doc51 = thang => { try { return JSON.parse(localStorage.getItem(khoa(thang)) || '{}'); } catch { return {}; } };
 
-// Đọc riêng cột D (mã NPP) và cột I (miền) của file 5.1 để gợi ý miền cho NPP mới
+// Đọc mã NPP (cột tên "Mã NPP", không thấy thì cột D) và miền (cột I) của file 5.1
+export async function docMien51(file, thang) {
+  let cot = 3;
+  const t = await readTable(file, header => {
+    if (header.length < 9) throw new Error('File chỉ có ' + header.length + ' cột, không có cột I. Hãy chọn đúng file 5.1.');
+    const i = header.findIndex(x => norm(x) === norm('Mã NPP'));
+    if (i >= 0) cot = i;
+    return [cot, 8];
+  });
+  const m = {};
+  t.rows.forEach(r => { const ma = s(r[t.pos(cot)]), mien = s(r[t.pos(8)]); if (ma && mien) m[ma] = mien; });
+  localStorage.setItem(khoa(thang), JSON.stringify(m));
+  return m;
+}
 export async function luuMien51(file, thang) {
-  try {
-    const t = await readTable(file, () => [3, 8]);
-    const m = {};
-    t.rows.forEach(r => { const ma = s(r[t.pos(3)]), mien = s(r[t.pos(8)]); if (ma && mien) m[ma] = mien; });
-    localStorage.setItem(khoa(thang), JSON.stringify(m));
-  } catch { /* chỉ là gợi ý, lỗi thì bỏ qua */ }
+  try { await docMien51(file, thang); } catch { /* chỉ là gợi ý */ }
 }
 
 // Danh sách NPP dạng pivot: Miền -> Vùng -> NPP, gồm cả NPP đã ngưng
@@ -82,6 +90,17 @@ export default function NppThieu({ thang, refresh }) {
     } catch (e) { setMsg('Lỗi: ' + e.message); }
     setBusy('');
   }
+  async function layMien(e) {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    setMsg('Đang đọc file 5.1…');
+    try {
+      const m = await docMien51(file, thang);
+      const thay = rows.filter(r => m[r.ma_npp]).length;
+      setRows(rs => rs.map(r => ({ ...r, mien: m[r.ma_npp] || r.mien })));
+      setMsg('Đã lấy miền cho ' + thay + '/' + rows.length + ' NPP.' + (thay < rows.length ? ' Các mã còn lại không có trong file này.' : ''));
+    } catch (err) { setMsg('Lỗi đọc 5.1: ' + err.message); }
+  }
   // Chọn NPP cũ thì lấy vùng, miền của NPP cũ nếu đang để trống
   const pickCu = (r, ma) => { const a = list.find(x => x.ma_npp === ma); upd(r.ma_npp, { cu: ma, vung: r.vung || a.vung, mien: r.mien || a.mien }); };
 
@@ -89,6 +108,8 @@ export default function NppThieu({ thang, refresh }) {
   return <section className="panel" style={{ marginBottom: 14, borderLeft: '5px solid #F2A7B5' }}>
     <h2>NPP chưa có thông tin ({rows.length})</h2>
     {msg && <div className="msg">{msg}</div>}
+    {rows.some(r => !r.mien) && <label className="line">Chưa có miền? Chọn file 5.1 để lấy từ cột I:
+      <input type="file" accept=".xlsx,.xls,.csv" onChange={layMien} /></label>}
     <datalist id="dl-vung">{vungs.map(v => <option key={v.vung} value={v.vung} />)}</datalist>
     {rows.map(r => <div key={r.ma_npp} className="rule" style={{ marginBottom: 10 }}>
       <div className="line"><b>{r.ma_npp}</b><span className="small">có trong file {r.files.join(', ')}</span>
