@@ -9,9 +9,9 @@ const today = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10)
 const vn = d => d ? d.split('-').reverse().join('/') : '';
 const digits = v => String(v).replace(/\D/g, '');
 const NPP0 = { ma_npp: '', ten_npp: '', vung: '', mien: '' };
-const SP0 = { ma_sp: '', ten_sp: '', le_loc: '', le_thung: '', gia_thung: '' };
+const SP0 = { ma_sp: '', ten_sp: '', ten_tat: '', le_loc: '', le_thung: '', gia_thung: '' };
 const NPP_F = [['ma_npp', 'Mã NPP'], ['ten_npp', 'Tên NPP'], ['vung', 'Vùng'], ['mien', 'Miền']];
-const SP_F = [['ma_sp', 'Mã SP'], ['ten_sp', 'Tên SP'], ['le_loc', 'Lẻ/lốc'], ['le_thung', 'Lẻ/thùng'], ['gia_thung', 'Giá thùng']];
+const SP_F = [['ma_sp', 'Mã SP'], ['ten_sp', 'Tên SP'], ['ten_tat', 'Tên SP viết tắt'], ['le_loc', 'Lẻ/lốc'], ['le_thung', 'Lẻ/thùng'], ['gia_thung', 'Giá thùng']];
 
 const MINI = { padding: '3px 9px', fontSize: 12, lineHeight: '18px', borderRadius: 6, border: 'none', background: '#ECE9F9', color: '#2E2A4A', fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap', fontFamily: 'inherit' };
 const Mini = p => <button {...p} style={{ ...MINI, opacity: p.disabled ? 0.4 : 1 }} />;
@@ -35,7 +35,7 @@ function groupBy(list, k) {
 function Fields({ list, value, onChange, lock }) {
   return list.map(([k, label]) => (
     <label className="field" key={k}>{label}
-      <input value={value[k]} list={'dl-' + k} disabled={lock === k}
+      <input value={value[k] ?? ''} list={'dl-' + k} disabled={lock === k}
         onChange={e => onChange({ ...value, [k]: /^(le_|gia_)/.test(k) ? digits(e.target.value) : e.target.value })} />
     </label>
   ));
