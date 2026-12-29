@@ -95,8 +95,9 @@ export default function NppThieu({ thang, refresh }) {
         <label><input type="radio" checked={r.kieu === 'moi'} onChange={() => upd(r.ma_npp, { kieu: 'moi' })} /> NPP mới</label>
         <label><input type="radio" checked={r.kieu === 'thay'} onChange={() => upd(r.ma_npp, { kieu: 'thay' })} /> NPP thay thế</label>
       </div>
+      <textarea rows={2} placeholder="Tên NPP" value={r.ten_npp} onChange={e => upd(r.ma_npp, { ten_npp: e.target.value })}
+        style={{ width: '100%', boxSizing: 'border-box', font: 'inherit', padding: 8, borderRadius: 10, border: '1px solid var(--line)', marginBottom: 8, resize: 'vertical' }} />
       <div className="line">
-        <input type="text" placeholder="Tên NPP" value={r.ten_npp} onChange={e => upd(r.ma_npp, { ten_npp: e.target.value })} />
         <input type="text" list="dl-vung" placeholder="Vùng" value={r.vung} onChange={e => {
           const v = vungs.find(x => x.vung === e.target.value);
           upd(r.ma_npp, v ? { vung: v.vung, mien: v.mien } : { vung: e.target.value });
