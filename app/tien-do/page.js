@@ -7,6 +7,7 @@ import { FILES, parseMonthly, sendTable } from '../../lib/monthly';
 import { parse22 } from '../../lib/doc22';
 import { ChiPhiView, ThuongView, SaoLuuView } from '../../components/TienDoViews';
 import PhanBoView from '../../components/PhanBoView';
+import NppThieu from '../../components/NppThieu';
 import ShopSuaView from '../../components/ShopSuaView';
 
 const qty = n => Number(n || 0).toLocaleString('en-US');
@@ -79,6 +80,7 @@ function DataTab({ thang }) {
     </div>
     {busy && <div className="msg" style={{ background: 'var(--sky)' }}>{busy}</div>}
     {msg && !busy && <div className="msg">{msg}</div>}
+    <NppThieu thang={thang} refresh={st?.tinh_luc} />
     <div className="grid">
       {FILES.filter(f => f.id !== 'ten' && f.id !== 'pb').map(f => {
         const [label, color] = stLabel(st?.[f.key]);
