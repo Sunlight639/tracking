@@ -92,16 +92,6 @@ export default function NppThieu({ thang, refresh }) {
     } catch (e) { setMsg('Lỗi: ' + e.message); }
     setBusy('');
   }
-  async function layMien(e) {
-    const file = e.target.files[0]; e.target.value = '';
-    if (!file) return;
-    setMsg('Đang đọc file 5.1…');
-    try {
-      await docMien51(file, thang);
-      await load();
-      setMsg('Đã lấy miền từ cột I.');
-    } catch (err) { setMsg('Lỗi đọc 5.1: ' + err.message); }
-  }
   // Chọn NPP cũ thì lấy vùng, miền của NPP cũ nếu đang để trống
   const pickCu = (r, ma) => { const a = list.find(x => x.ma_npp === ma); upd(r.ma_npp, { cu: ma, vung: r.vung || a.vung, mien: r.mien || a.mien }); };
 
@@ -109,8 +99,6 @@ export default function NppThieu({ thang, refresh }) {
   return <section className="panel" style={{ marginBottom: 14, borderLeft: '5px solid #F2A7B5' }}>
     <h2>NPP chưa có thông tin ({rows.length})</h2>
     {msg && <div className="msg">{msg}</div>}
-    {rows.some(r => !r.mien) && <label className="line">Chưa có miền? Chọn file 5.1 để lấy từ cột I:
-      <input type="file" accept=".xlsx,.xls,.csv" onChange={layMien} /></label>}
     <datalist id="dl-vung">{vungs.map(v => <option key={v.vung} value={v.vung} />)}</datalist>
     {rows.map(r => <div key={r.ma_npp} className="rule" style={{ marginBottom: 10 }}>
       <div className="line"><b>{r.ma_npp}</b><span className="small">có trong file {r.files.join(', ')}</span>
