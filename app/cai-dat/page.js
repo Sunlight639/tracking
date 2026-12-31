@@ -136,20 +136,27 @@ function checkKv(q) {
 
 const reward = (k, s) => k === 'pt' ? s + '% doanh số' : money(s) + ' VNĐ';
 
-function giftText(q) {
+// Mã SP -> tên hiển thị (tên tắt nếu có, do sanpham.catalog trả về). Hai SP trùng tên thì mới kèm mã.
+function tenSpMap(cat) {
+  const dem = {};
+  cat.forEach(p => { dem[p.ten_sp] = (dem[p.ten_sp] || 0) + 1; });
+  return Object.fromEntries(cat.map(p => [String(p.ma_sp), !p.ten_sp ? String(p.ma_sp) : dem[p.ten_sp] > 1 ? p.ten_sp + ' (' + p.ma_sp + ')' : p.ten_sp]));
+}
+
+function giftText(q, ten) {
   const lt = q.tang_loai || (q.tang_dv === 'vnd' || q.tang_dv === 'pt' ? q.tang_dv : 'hang');
   if (lt === 'vnd') return money(q.tang_so) + ' VNĐ';
   if (lt === 'pt') return money(q.tang_so) + '%';
   const rows = (q.qua || []).filter(x => x.sp);
   if (rows.length) {
     const hoac = q.qua_kieu === 'hoac' && rows.length > 1;
-    const t = rows.map(x => money(x.so) + ' ' + DVN[x.dv] + ' ' + x.sp).join(hoac ? ' hoặc ' : ' + ');
+    const t = rows.map(x => money(x.so) + ' ' + DVN[x.dv] + ' ' + (ten[x.sp] || x.sp)).join(hoac ? ' hoặc ' : ' + ');
     return hoac ? 'một trong: ' + t : t;
   }
   return money(q.tang_so) + ' ' + DVN[q.tang_dv];
 }
 
-function summary(c) {
+function summary(c, tenSp) {
   const q = c.quy_dinh || {};
   const sp = (q.sp || []).length;
   const tg = q.tu_ngay || q.den_ngay ? '. Áp dụng ' + (dLabel(q.tu_ngay) || '…') + ' - ' + (dLabel(q.den_ngay) || '…') : '';
@@ -171,10 +178,10 @@ function summary(c) {
     if (q.quy && q.quy.bat) s += '. Có thưởng quý ' + q.quy.muc.length + ' mức' + (q.quy.dv ? ' (tính theo ' + DVN[q.quy.dv] + ')' : '');
     return s + tg;
   }
-  const nhom = sp ? (sp <= 3 ? q.sp.join(', ') : sp + ' SP') : '';
+  const nhom = sp ? (sp <= 3 ? q.sp.map(m => tenSp[m] || m).join(', ') : sp + ' SP') : '';
   const kieuMua = sp > 1 ? (q.mua_kieu === 'va' ? ', mua đủ cả nhóm' : ', tính gộp cả nhóm') : '';
   const mua = sp ? ' (' + nhom + kieuMua + ')' : '';
-  const s = 'Mua ' + q.mua_op + ' ' + money(q.mua_so) + ' ' + DVN[q.mua_dv] + mua + ' tặng ' + giftText(q);
+  const s = 'Mua ' + q.mua_op + ' ' + money(q.mua_so) + ' ' + DVN[q.mua_dv] + mua + ' tặng ' + giftText(q, tenSp);
   return (c.phan_loai === 'CT nền' ? s + '. Tính theo dòng "Hàng KM" của file 5.1' : s) + tg;
 }
 
@@ -196,16 +203,17 @@ function SpPicker({ all, value, onChange }) {
   if (!all.length) return <p className="small">Chưa có sản phẩm. Hãy up ở trang Up thông tin trước.</p>;
   const list = all.filter(p => (p.ma_sp + ' ' + p.ten_sp).toLowerCase().includes(q.toLowerCase())).slice(0, 300);
   const set = new Set(value);
+  const ten = tenSpMap(all);
   const toggle = m => onChange(set.has(m) ? value.filter(x => x !== m) : [...value, m]);
   return (
     <div className="picker">
       <div className="row">
-        <input placeholder="Tìm mã hoặc tên sản phẩm" value={q} onChange={e => setQ(e.target.value)} />
+        <input placeholder="Tìm tên sản phẩm" value={q} onChange={e => setQ(e.target.value)} />
         <button type="button" className="btn ghost" onClick={() => onChange([...new Set([...value, ...list.map(p => p.ma_sp)])])}>Chọn hết danh sách đang lọc</button>
         <button type="button" className="btn ghost" onClick={() => onChange([])}>Bỏ chọn</button>
       </div>
       <div className="plist">{list.map(p =>
-        <label key={p.ma_sp}><input type="checkbox" checked={set.has(p.ma_sp)} onChange={() => toggle(p.ma_sp)} />{p.ma_sp} {p.ten_sp}</label>)}</div>
+        <label key={p.ma_sp}><input type="checkbox" checked={set.has(p.ma_sp)} onChange={() => toggle(p.ma_sp)} />{ten[p.ma_sp]}</label>)}</div>
       <span className="small">Đã chọn {value.length} sản phẩm</span>
     </div>
   );
@@ -316,8 +324,7 @@ function GiftEditor({ q, setMany, setQ, cat, nen }) {
   const lt = nen ? 'hang' : (q.tang_loai || 'hang');
   const dvs = nen ? DV_QUA_NEN : DV_QUA;
   const dvDefault = nen ? 'le' : 'thung';
-  const names = {};
-  cat.forEach(p => { names[String(p.ma_sp)] = p.ten_sp; });
+  const names = tenSpMap(cat);
   const lines = q.qua && q.qua.length ? q.qua : [];
   const buy = q.sp || [];
   const orMode = q.qua_kieu === 'hoac';
@@ -342,18 +349,19 @@ function GiftEditor({ q, setMany, setQ, cat, nen }) {
     </div>}
 
     {lt === 'hang' ? <>
-      <datalist id="dl-sp">{cat.slice(0, 3000).map(p => <option key={p.ma_sp} value={p.ma_sp} label={p.ten_sp} />)}</datalist>
       <p className="small" style={{ margin: '0 0 8px' }}>Hàng tặng: mỗi dòng là một sản phẩm tặng kèm. Ví dụ "mua 40 thùng C tặng 1 thùng D và 1 thùng E" thì thêm 2 dòng (D, 1, thùng) và (E, 1, thùng), chọn "Và". Ví dụ "mua 4 gói trong nhóm A, B, C tặng 1 gói cùng loại" thì chọn "Hoặc".</p>
       {lines.map((x, i) => {
-        const nm = names[String(x.sp).trim()];
         return <div key={i} style={{ marginBottom: 8 }}>
           <div className="line" style={{ marginBottom: 2 }}>Tặng
-            <input type="text" list="dl-sp" placeholder="Mã sản phẩm" value={x.sp} onChange={e => upd(i, 'sp', e.target.value)} style={{ width: 160 }} />
+            <select value={x.sp} onChange={e => upd(i, 'sp', e.target.value)} style={{ maxWidth: 260 }}>
+              <option value="">Chọn sản phẩm</option>
+              {x.sp && !names[x.sp] && <option value={x.sp}>{x.sp} (không có trong danh mục)</option>}
+              {cat.map(p => <option key={p.ma_sp} value={p.ma_sp}>{names[p.ma_sp]}</option>)}
+            </select>
             <input type="number" placeholder="Số lượng" value={x.so} onChange={e => upd(i, 'so', e.target.value)} />
             <Sel value={x.dv} onChange={v => upd(i, 'dv', v)} opts={dvs} />
             {lines.length > 1 && <button type="button" className="link" onClick={() => setQ('qua', lines.filter((_, j) => j !== i))}>Xóa</button>}
           </div>
-          {x.sp && <div className="small">{nm ? nm : (cat.length ? 'Mã này không có trong danh mục sản phẩm đã up' : '')}</div>}
         </div>;
       })}
       <div className="row" style={{ marginBottom: 8 }}>
@@ -417,6 +425,7 @@ export default function Page() {
   useEffect(() => { load(); }, []);
 
   const catCodes = new Set(cat.map(p => String(p.ma_sp)));
+  const tenSp = tenSpMap(cat);
 
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
   const setQ = (k, v) => setF(p => ({ ...p, quy_dinh: { ...p.quy_dinh, [k]: v } }));
@@ -625,7 +634,7 @@ export default function Page() {
               <span><span className="tag">{c.phan_loai === 'CT khác' && c.quy_dinh.ten_loai ? c.quy_dinh.ten_loai : tenLoai(c.phan_loai)}</span> <span className="tag">{c.cach_tinh === 'tay' ? 'Nhập tay' : 'Hệ thống'}</span></span>
             </div>
             <p className="small" style={{ margin: '8px 0 0' }}>Mã: {items.map(x => x.ma_ct).join(', ')}</p>
-            <p className="small" style={{ margin: '4px 0 8px' }}>{khac ? 'Các mã đang có quy định khác nhau. ' : ''}{summary(c)}</p>
+            <p className="small" style={{ margin: '4px 0 8px' }}>{khac ? 'Các mã đang có quy định khác nhau. ' : ''}{summary(c, tenSp)}</p>
             <button className="link" onClick={() => edit(items)}>Sửa</button><button className="link" onClick={() => del(items)}>Xóa</button>
           </div>; })}
           <p className="small">Nhập ngân sách và chi phí tay ở <Link href="/tien-do" style={{ color: 'var(--violet)' }}>Theo dõi tiến độ</Link>, tab Chi phí và ngân sách.</p>
